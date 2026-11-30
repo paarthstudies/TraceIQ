@@ -74,18 +74,80 @@ class RAGTraceRecord(BaseModel):
     Complete trace summary for an end-to-end RAG request.
     Decoupled and structured for downstream evaluation, regression testing, and metrics.
     """
-    trace_id: Optional[str] = None
-    name: str = "rag-request"
-    user_id: Optional[str] = None
+    trace_id: str
+    created_at: str = Field(description="UTC ISO timestamp")
+    project_name: str = "pdf-qna-assistant"
     session_id: Optional[str] = None
+    user_id: Optional[str] = None
     query: str
-    retrieval_query: str
+    retrieval_query: Optional[str] = None
     answer: Optional[str] = None
+    status: str = "success"  # "success" or "error"
     error: Optional[str] = None
     total_latency_ms: float = 0.0
-    retrieval_latency_ms: float = 0.0
-    generation_latency_ms: float = 0.0
-    chunk_count: int = 0
-    token_usage: Optional[TokenUsage] = None
+    step_latencies: Dict[str, float] = Field(default_factory=dict)
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+    input_cost_usd: float = 0.0
+    output_cost_usd: float = 0.0
+    total_cost_usd: float = 0.0
     model: Optional[str] = None
     sources: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class CostBreakdown(BaseModel):
+    """Calculated cost metrics for an LLM generation or complete request."""
+    model: str
+    input_cost_usd: float = 0.0
+    output_cost_usd: float = 0.0
+    embedding_cost_usd: float = 0.0
+    compute_cost_usd: float = 0.0
+    total_cost_usd: float = 0.0
+    rates_applied: Dict[str, float] = Field(default_factory=dict)
+
+
+class LatencyPercentiles(BaseModel):
+    """Statistical summary over raw latency samples."""
+    p50: float = 0.0
+    p95: float = 0.0
+    p99: float = 0.0
+    avg: float = 0.0
+    min: float = 0.0
+    max: float = 0.0
+    sample_count: int = 0
+
+
+class LatencyMetricsResponse(BaseModel):
+    """Aggregated latency analytics for a given time window."""
+    window: str
+    sample_count: int
+    overall: LatencyPercentiles
+    by_component: Dict[str, LatencyPercentiles] = Field(default_factory=dict)
+    top_slowest: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class DailyCostPoint(BaseModel):
+    """Single day point in cost trends."""
+    date: str
+    cost_usd: float
+    requests: int
+    total_tokens: int
+
+
+class CostMetricsResponse(BaseModel):
+    """Aggregated cost and token analytics for a given time window."""
+    window: str
+    total_requests: int
+    total_cost_usd: float
+    avg_cost_per_request: float
+    total_input_tokens: int
+    total_output_tokens: int
+    total_tokens: int
+    cost_by_model: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    cost_by_session: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    daily_cost_trend: List[DailyCostPoint] = Field(default_factory=list)
+    most_expensive_requests: List[Dict[str, Any]] = Field(default_factory=list)
+    daily_budget_usd: float
+    current_daily_spend_usd: float
+    budget_alert: bool

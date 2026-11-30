@@ -42,6 +42,9 @@ class TraceIQConfig:
         self.secret_key: Optional[str] = os.getenv("LANGFUSE_SECRET_KEY")
         self.host: str = os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com")
         self.environment: str = os.getenv("LANGFUSE_ENVIRONMENT", os.getenv("TRACEIQ_ENV", "development"))
+        self.project_name: str = os.getenv("TRACEIQ_PROJECT_NAME", "pdf-qna-assistant")
+        self.database_url: Optional[str] = os.getenv("TRACEIQ_DATABASE_URL")
+        self.daily_budget_usd: float = float(os.getenv("TRACEIQ_DAILY_BUDGET_USD", "10.0"))
         self.debug: bool = os.getenv("TRACEIQ_DEBUG", "false").lower() in ("1", "true", "yes")
 
     @property

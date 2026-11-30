@@ -1,0 +1,82 @@
+"""
+TraceIQ FastAPI Router Module.
+
+Exposes read-only REST endpoints under /traceiq for:
+- System and storage health
+- Windowed latency metrics (p50/p95/p99 and component breakdown)
+- Windowed cost metrics and budget alerts
+- Recent traces inspection
+"""
+
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Query
+
+from traceiq.metrics import get_cost_metrics, get_latency_metrics
+from traceiq.schemas import CostMetricsResponse, LatencyMetricsResponse, RAGTraceRecord
+from traceiq.storage import get_storage
+
+router = APIRouter(tags=["traceiq"])
+
+
+@router.get("/health")
+async def get_health() -> Dict[str, Any]:
+    """Check TraceIQ service and storage health."""
+    storage = get_storage()
+    total_traces = storage.get_trace_count()
+    return {
+        "status": "ok",
+        "service": "traceiq",
+        "version": "0.2.0",
+        "storage": "sqlite" if storage.is_sqlite else "postgresql",
+        "total_traces": total_traces,
+    }
+
+
+@router.get("/metrics/latency", response_model=LatencyMetricsResponse)
+async def get_latency(
+    window: str = Query(
+        default="24h",
+        description="Time window for metrics: '1h', '24h', '7d', or 'all'",
+    ),
+    project_name: Optional[str] = Query(
+        default=None, description="Filter metrics by project name"
+    ),
+    limit_slowest: int = Query(
+        default=10, description="Number of top slowest requests to return"
+    ),
+) -> LatencyMetricsResponse:
+    """Retrieve windowed latency percentiles (p50, p95, p99) and component breakdown."""
+    return get_latency_metrics(
+        window=window, project_name=project_name, limit_slowest=limit_slowest
+    )
+
+
+@router.get("/metrics/cost", response_model=CostMetricsResponse)
+async def get_cost(
+    window: str = Query(
+        default="24h",
+        description="Time window for metrics: '1h', '24h', '7d', or 'all'",
+    ),
+    project_name: Optional[str] = Query(
+        default=None, description="Filter metrics by project name"
+    ),
+    limit_expensive: int = Query(
+        default=10, description="Number of most expensive requests to return"
+    ),
+) -> CostMetricsResponse:
+    """Retrieve windowed cost summary, token totals, model breakdown, and budget alerts."""
+    return get_cost_metrics(
+        window=window, project_name=project_name, limit_expensive=limit_expensive
+    )
+
+
+@router.get("/traces/recent", response_model=List[RAGTraceRecord])
+async def get_recent_traces(
+    limit: int = Query(default=20, ge=1, le=100, description="Max traces to return"),
+    project_name: Optional[str] = Query(
+        default=None, description="Filter by project name"
+    ),
+) -> List[Dict[str, Any]]:
+    """Retrieve the most recent traces recorded by TraceIQ."""
+    storage = get_storage()
+    return storage.get_recent_traces(limit=limit, project_name=project_name)

@@ -1,0 +1,71 @@
+{
+  "models": {
+    "gemini-3-flash-preview": {
+      "input_cost_per_million": 0.15,
+      "output_cost_per_million": 0.60,
+      "embedding_cost_per_million": 0.00,
+      "description": "Google Gemini 3 Flash Preview"
+    },
+    "gemini-2.5-flash": {
+      "input_cost_per_million": 0.15,
+      "output_cost_per_million": 0.60,
+      "embedding_cost_per_million": 0.00,
+      "description": "Google Gemini 2.5 Flash"
+    },
+    "gemini-2.5-pro": {
+      "input_cost_per_million": 1.25,
+      "output_cost_per_million": 5.00,
+      "embedding_cost_per_million": 0.00,
+      "description": "Google Gemini 2.5 Pro"
+    },
+    "gemini-1.5-flash": {
+      "input_cost_per_million": 0.075,
+      "output_cost_per_million": 0.30,
+      "embedding_cost_per_million": 0.00,
+      "description": "Google Gemini 1.5 Flash"
+    },
+    "gemini-1.5-pro": {
+      "input_cost_per_million": 1.25,
+      "output_cost_per_million": 5.00,
+      "embedding_cost_per_million": 0.00,
+      "description": "Google Gemini 1.5 Pro"
+    },
+    "gemini-embedding-2": {
+      "input_cost_per_million": 0.00,
+      "output_cost_per_million": 0.00,
+      "embedding_cost_per_million": 0.02,
+      "description": "Google Gemini Embedding 2"
+    },
+    "gpt-4o": {
+      "input_cost_per_million": 2.50,
+      "output_cost_per_million": 10.00,
+      "embedding_cost_per_million": 0.00,
+      "description": "OpenAI GPT-4o"
+    },
+    "gpt-4o-mini": {
+      "input_cost_per_million": 0.15,
+      "output_cost_per_million": 0.60,
+      "embedding_cost_per_million": 0.00,
+      "description": "OpenAI GPT-4o Mini"
+    },
+    "text-embedding-3-small": {
+      "input_cost_per_million": 0.00,
+      "output_cost_per_million": 0.00,
+      "embedding_cost_per_million": 0.02,
+      "description": "OpenAI Text Embedding 3 Small"
+    },
+    "ollama": {
+      "input_cost_per_million": 0.0,
+      "output_cost_per_million": 0.0,
+      "embedding_cost_per_million": 0.0,
+      "compute_cost_per_second": 0.0002,
+      "description": "Local Ollama models with optional compute cost"
+    },
+    "default": {
+      "input_cost_per_million": 0.15,
+      "output_cost_per_million": 0.60,
+      "embedding_cost_per_million": 0.00,
+      "description": "Default fallback rate"
+    }
+  }
+}
