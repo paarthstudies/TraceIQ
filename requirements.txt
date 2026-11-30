@@ -1,0 +1,12 @@
+langfuse>=4.18.0
+fastapi
+uvicorn
+python-multipart
+langchain
+langchain-community
+langchain-google-genai
+langchain-text-splitters
+python-dotenv
+faiss-cpu
+pypdf
+google-generativeai
