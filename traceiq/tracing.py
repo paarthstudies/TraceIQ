@@ -9,18 +9,20 @@ Provides instrumentation wrappers around modern Langfuse Python SDK with:
 - Lifespan flush and shutdown lifecycle utilities
 """
 
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 import contextlib
 import contextvars
 from datetime import datetime, timezone
 import logging
+import os
+import threading
 import time
-from typing import Any, Dict, Generator, List, Optional, Union
+from typing import Any, Dict, Generator, List, Optional, Set, Union
 import uuid
 
 from traceiq.config import get_config, is_langfuse_enabled
 from traceiq.pricing import calculate_request_cost
-from traceiq.schemas import CostBreakdown, RAGTraceRecord, TokenUsage
-from traceiq.storage import get_storage
+from traceiq.schemas import CostBreakdown, TokenUsage
 
 logger = logging.getLogger("traceiq")
 
@@ -28,9 +30,56 @@ _CURRENT_ROOT_SPAN: contextvars.ContextVar[Optional["RootSpanWrapper"]] = contex
     "_CURRENT_ROOT_SPAN", default=None
 )
 
+_HTTP_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="traceiq-http")
+_PENDING_EXPORTS: Set[Future] = set()
+_PENDING_LOCK = threading.Lock()
+
+
+def _on_export_done(fut: Future) -> None:
+    with _PENDING_LOCK:
+        _PENDING_EXPORTS.discard(fut)
+
+
+def _post_trace_http(payload: Dict[str, Any], server_url: str, timeout: float) -> None:
+    """Send trace telemetry payload to the standalone TraceIQ server."""
+    url = f"{server_url.rstrip('/')}/traceiq/traces"
+    try:
+        import httpx
+
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(url, json=payload)
+            if resp.status_code >= 400:
+                logger.warning(
+                    "TraceIQ server returned HTTP %s from %s: %s",
+                    resp.status_code,
+                    url,
+                    resp.text[:200],
+                )
+    except Exception as exc:
+        # Safe fallback: host RAG app must never fail if TraceIQ server is down
+        logger.debug("TraceIQ HTTP export failed (safe fallback) for %s: %s", url, exc)
+
+
+def export_trace_async(payload: Dict[str, Any]) -> Optional[Future]:
+    """
+    Non-blockingly submit a trace ingestion payload to {TRACEIQ_SERVER_URL}/traceiq/traces.
+    Returns the Future if scheduled, or None if TRACEIQ_SERVER_URL is disabled/empty.
+    """
+    env_url = os.getenv("TRACEIQ_SERVER_URL")
+    server_url = (env_url if env_url is not None else get_config().server_url).strip().rstrip("/")
+    if not server_url:
+        return None
+
+    timeout = float(os.getenv("TRACEIQ_HTTP_TIMEOUT") or get_config().http_timeout)
+    future = _HTTP_EXECUTOR.submit(_post_trace_http, payload, server_url, timeout)
+    with _PENDING_LOCK:
+        _PENDING_EXPORTS.add(future)
+    future.add_done_callback(_on_export_done)
+    return future
+
 
 class RootSpanWrapper:
-    """Wrapper around the root Langfuse/NoOp span to track step metrics and cost."""
+    """Wrapper around the root Langfuse/NoOp span to track step metrics, contexts, and cost."""
 
     def __init__(
         self,
@@ -49,6 +98,7 @@ class RootSpanWrapper:
         self.user_id = user_id
         self.created_at = datetime.now(timezone.utc).isoformat()
         self.answer: Optional[str] = None
+        self.contexts: List[str] = []
         self.status = "success"
         self.error: Optional[str] = None
         self.total_latency_ms: float = 0.0
@@ -72,6 +122,10 @@ class RootSpanWrapper:
     def record_step(self, step_name: str, latency_ms: float) -> None:
         self.step_latencies[step_name] = round(latency_ms, 2)
 
+    def set_contexts(self, contexts: List[str]) -> None:
+        if contexts:
+            self.contexts = [str(c) for c in contexts]
+
     def set_tokens(self, tokens: Optional[Dict[str, int]]) -> None:
         if tokens:
             self.input_tokens = tokens.get("input")
@@ -85,7 +139,7 @@ class RootSpanWrapper:
             self.model = model
 
     def update(self, *args: Any, **kwargs: Any) -> "RootSpanWrapper":
-        """Capture output, tokens, model, and metadata on update."""
+        """Capture output, tokens, model, contexts, and metadata on update."""
         if "output" in kwargs:
             out = kwargs["output"]
             if isinstance(out, dict) and "answer" in out:
@@ -112,6 +166,8 @@ class RootSpanWrapper:
                 self.retrieval_query = str(meta["retrieval_query"])
             if "sources" in meta and isinstance(meta["sources"], list):
                 self.sources = meta["sources"]
+            if "contexts" in meta and isinstance(meta["contexts"], list):
+                self.set_contexts(meta["contexts"])
             if "step_latencies" in meta and isinstance(meta["step_latencies"], dict):
                 self.step_latencies.update(meta["step_latencies"])
             self.metadata.update(meta)
@@ -126,7 +182,7 @@ class RootSpanWrapper:
 
 
 class ObservationWrapper:
-    """Wrapper for child observations to propagate step latencies to root trace."""
+    """Wrapper for child observations to propagate step latencies and contexts to root trace."""
 
     def __init__(
         self, raw_obs: Any, step_name: str, parent_root: Optional[RootSpanWrapper]
@@ -153,6 +209,10 @@ class ObservationWrapper:
                     self.parent_root.record_step(self.step_name, self.latency_ms)
             if "sources" in meta and self.parent_root and not self.parent_root.sources:
                 self.parent_root.sources = meta["sources"]
+            if "contexts" in meta and isinstance(meta["contexts"], list) and self.parent_root:
+                self.parent_root.set_contexts(meta["contexts"])
+            elif "chunks_preview" in meta and isinstance(meta["chunks_preview"], list) and self.parent_root and not self.parent_root.contexts:
+                self.parent_root.set_contexts(meta["chunks_preview"])
 
         if "model" in kwargs and kwargs["model"] and self.parent_root:
             self.parent_root.set_model(str(kwargs["model"]))
@@ -297,8 +357,16 @@ def propagate_attributes(
     yield None
 
 
-def flush_traces() -> None:
-    """Flush pending traces to the Langfuse backend."""
+def flush_traces(timeout: float = 3.0) -> None:
+    """Flush pending HTTP telemetry exports and Langfuse traces."""
+    with _PENDING_LOCK:
+        pending = list(_PENDING_EXPORTS)
+    if pending:
+        try:
+            wait(pending, timeout=timeout)
+        except Exception as e:
+            logger.debug("Error waiting for HTTP telemetry flush: %s", e)
+
     if not is_langfuse_enabled():
         return
     client = get_client()
@@ -310,7 +378,8 @@ def flush_traces() -> None:
 
 
 def shutdown_tracing() -> None:
-    """Shutdown Langfuse exporter gracefully."""
+    """Flush pending exports and shutdown Langfuse exporter gracefully."""
+    flush_traces()
     if not is_langfuse_enabled():
         return
     client = get_client()
@@ -438,10 +507,15 @@ def trace_rag_request(
             input=input_data,
             metadata=base_metadata,
         ) as span:
-            span_id = getattr(span, "id", None) or getattr(span, "trace_id", None) or generated_trace_id
+            raw_id = getattr(span, "trace_id", None) or getattr(span, "id", None)
+            span_id = (
+                generated_trace_id
+                if not raw_id or str(raw_id).startswith("noop-")
+                else str(raw_id)
+            )
             root_wrapper = RootSpanWrapper(
                 raw_obs=span,
-                trace_id=str(span_id),
+                trace_id=span_id,
                 query=query,
                 retrieval_query=retrieval_query,
                 session_id=session_id,
@@ -469,7 +543,7 @@ def trace_rag_request(
                 if root_wrapper.total_latency_ms <= 0:
                     root_wrapper.total_latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
-                # 1. Calculate per-request costs
+                # 1. Calculate per-request costs for Langfuse span enrichment
                 cost = calculate_request_cost(
                     model=root_wrapper.model,
                     input_tokens=root_wrapper.input_tokens,
@@ -492,34 +566,32 @@ def trace_rag_request(
                 except Exception as ex:
                     logger.debug("Failed attaching cost metadata to span: %s", ex)
 
-                # 3. Automatically persist completed trace to SQLite storage
+                # 3. Export telemetry asynchronously via HTTP to standalone TraceIQ server
                 try:
-                    storage = get_storage()
-                    record = RAGTraceRecord(
-                        trace_id=root_wrapper.trace_id,
-                        created_at=root_wrapper.created_at,
-                        project_name=get_config().project_name,
-                        session_id=root_wrapper.session_id,
-                        user_id=root_wrapper.user_id,
-                        query=root_wrapper.query,
-                        retrieval_query=root_wrapper.retrieval_query,
-                        answer=root_wrapper.answer,
-                        status=root_wrapper.status,
-                        error=root_wrapper.error,
-                        total_latency_ms=root_wrapper.total_latency_ms,
-                        step_latencies=root_wrapper.step_latencies,
-                        input_tokens=root_wrapper.input_tokens,
-                        output_tokens=root_wrapper.output_tokens,
-                        total_tokens=root_wrapper.total_tokens,
-                        input_cost_usd=cost.input_cost_usd,
-                        output_cost_usd=cost.output_cost_usd,
-                        total_cost_usd=cost.total_cost_usd,
-                        model=root_wrapper.model,
-                        sources=root_wrapper.sources,
-                    )
-                    storage.save_trace(record)
+                    payload = {
+                        "project_name": get_config().project_name,
+                        "trace_id": root_wrapper.trace_id,
+                        "created_at": root_wrapper.created_at,
+                        "session_id": root_wrapper.session_id,
+                        "user_id": root_wrapper.user_id,
+                        "query": root_wrapper.query,
+                        "retrieval_query": root_wrapper.retrieval_query,
+                        "answer": root_wrapper.answer,
+                        "contexts": root_wrapper.contexts,
+                        "model": root_wrapper.model,
+                        "status": root_wrapper.status,
+                        "error": root_wrapper.error,
+                        "total_latency_ms": root_wrapper.total_latency_ms,
+                        "step_latencies": root_wrapper.step_latencies,
+                        "input_tokens": root_wrapper.input_tokens,
+                        "output_tokens": root_wrapper.output_tokens,
+                        "total_tokens": root_wrapper.total_tokens,
+                        "sources": root_wrapper.sources,
+                        "metadata": root_wrapper.metadata,
+                    }
+                    export_trace_async(payload)
                 except Exception as err:
-                    logger.warning("Failed auto-persisting trace to storage: %s", err)
+                    logger.debug("Failed scheduling HTTP trace export: %s", err)
 
                 _CURRENT_ROOT_SPAN.reset(token)
 
@@ -594,7 +666,10 @@ def trace_generation(
 
     context_str = ""
     if docs:
-        context_str = "\n\n".join(getattr(d, "page_content", str(d)) for d in docs)
+        doc_texts = [getattr(d, "page_content", str(d)) for d in docs]
+        context_str = "\n\n".join(doc_texts)
+        if root_span:
+            root_span.set_contexts(doc_texts)
 
     input_payload = {
         "question": question,

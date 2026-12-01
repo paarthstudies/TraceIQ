@@ -82,6 +82,7 @@ class RAGTraceRecord(BaseModel):
     query: str
     retrieval_query: Optional[str] = None
     answer: Optional[str] = None
+    contexts: List[str] = Field(default_factory=list)
     status: str = "success"  # "success" or "error"
     error: Optional[str] = None
     total_latency_ms: float = 0.0
@@ -94,6 +95,41 @@ class RAGTraceRecord(BaseModel):
     total_cost_usd: float = 0.0
     model: Optional[str] = None
     sources: List[Dict[str, Any]] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class TraceIngestRequest(BaseModel):
+    """Validated trace ingestion payload accepted by POST /traceiq/traces."""
+    project_name: str = "pdf-qna-assistant"
+    trace_id: Optional[str] = None
+    created_at: Optional[str] = None
+    session_id: Optional[str] = None
+    user_id: Optional[str] = None
+    query: str
+    retrieval_query: Optional[str] = None
+    answer: Optional[str] = None
+    contexts: List[str] = Field(default_factory=list)
+    model: Optional[str] = None
+    status: str = "success"
+    error: Optional[str] = None
+    total_latency_ms: float = 0.0
+    step_latencies: Dict[str, float] = Field(default_factory=dict)
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+    embedding_tokens: Optional[int] = None
+    sources: List[Dict[str, Any]] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class TraceIngestResponse(BaseModel):
+    """Response returned after ingesting and pricing a trace."""
+    status: str = "ingested"
+    trace_id: str
+    input_cost_usd: float = 0.0
+    output_cost_usd: float = 0.0
+    total_cost_usd: float = 0.0
+    trace: RAGTraceRecord
 
 
 class CostBreakdown(BaseModel):

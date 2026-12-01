@@ -74,6 +74,7 @@ class TraceStorage:
                     query TEXT NOT NULL,
                     retrieval_query TEXT,
                     answer TEXT,
+                    contexts TEXT,
                     model TEXT,
                     status TEXT NOT NULL,
                     error TEXT,
@@ -89,6 +90,10 @@ class TraceStorage:
                     metadata TEXT
                 );
                 """)
+                # Auto-migrate existing DBs that predate the 'contexts' column
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(traces);").fetchall()}
+                if "contexts" not in cols:
+                    conn.execute("ALTER TABLE traces ADD COLUMN contexts TEXT;")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_created_at ON traces(created_at);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_project ON traces(project_name);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_session ON traces(session_id);")
@@ -108,6 +113,7 @@ class TraceStorage:
         project_name = data.get("project_name") or "pdf-qna-assistant"
 
         step_latencies_json = json.dumps(data.get("step_latencies") or {})
+        contexts_json = json.dumps(data.get("contexts") or [])
         sources_json = json.dumps(data.get("sources") or [])
         metadata_json = json.dumps(data.get("metadata") or {})
 
@@ -116,10 +122,10 @@ class TraceStorage:
                 conn.execute("""
                 INSERT OR REPLACE INTO traces (
                     trace_id, created_at, project_name, session_id, user_id,
-                    query, retrieval_query, answer, model, status, error,
+                    query, retrieval_query, answer, contexts, model, status, error,
                     total_latency_ms, step_latencies, input_tokens, output_tokens, total_tokens,
                     input_cost_usd, output_cost_usd, total_cost_usd, sources, metadata
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     trace_id,
                     created_at,
@@ -129,6 +135,7 @@ class TraceStorage:
                     data.get("query", ""),
                     data.get("retrieval_query"),
                     data.get("answer"),
+                    contexts_json,
                     data.get("model"),
                     data.get("status", "success"),
                     data.get("error"),
@@ -239,6 +246,14 @@ class TraceStorage:
                 d["step_latencies"] = {}
         else:
             d["step_latencies"] = {}
+
+        if d.get("contexts"):
+            try:
+                d["contexts"] = json.loads(d["contexts"])
+            except Exception:
+                d["contexts"] = []
+        else:
+            d["contexts"] = []
 
         if d.get("sources"):
             try:

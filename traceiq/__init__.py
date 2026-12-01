@@ -39,9 +39,12 @@ from traceiq.schemas import (
     RetrievalSpanMetadata,
     SourceCitationSchema,
     TokenUsage,
+    TraceIngestRequest,
+    TraceIngestResponse,
 )
 from traceiq.storage import TraceStorage, get_storage
 from traceiq.tracing import (
+    export_trace_async,
     extract_model_name,
     extract_token_usage,
     flush_traces,
@@ -61,6 +64,7 @@ __all__ = [
     "propagate_attributes",
     "flush_traces",
     "shutdown_tracing",
+    "export_trace_async",
     # Context managers
     "trace_rag_request",
     "trace_retrieval",
@@ -99,4 +103,6 @@ __all__ = [
     "LatencyMetricsResponse",
     "DailyCostPoint",
     "CostMetricsResponse",
+    "TraceIngestRequest",
+    "TraceIngestResponse",
 ]

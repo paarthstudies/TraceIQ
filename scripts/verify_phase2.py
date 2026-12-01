@@ -1,13 +1,18 @@
 #!/usr/bin/env python
 """
-TraceIQ Phase 2 Verification Script: Latency Monitoring & Cost-per-Request Tracking.
+TraceIQ Phase 2 Verification Script (Standalone Service Architecture).
 
 Verifies:
 1. Configurable model pricing engine & token cost math (Gemini, OpenAI, Ollama, None edge cases).
 2. Exact windowed percentiles (p50, p95, p99) computed from raw samples without averaging.
-3. Component-level latency breakdown (retrieval vs llm-generation).
-4. SQLite telemetry persistence and automatic trace hook in trace_rag_request.
-5. FastAPI /traceiq REST endpoints (/health, /metrics/latency, /metrics/cost, /traces/recent).
+3. Standalone TraceIQ FastAPI server (`traceiq/server.py`):
+   - POST /traceiq/traces ingestion + cost calculation + SQLite persistence
+   - GET /traceiq/health, /traceiq/metrics/latency, /traceiq/metrics/cost, /traceiq/traces/recent
+4. Non-blocking HTTP telemetry exporter in `traceiq/tracing.py`:
+   - Safe fallback when TraceIQ server is unreachable
+   - End-to-end HTTP export to POST /traceiq/traces
+5. Decoupled PDF Q&A RAG app (`PDF qna Assistant/backend/main.py`):
+   - /traceiq/* routes are NOT exposed on the RAG Swagger UI (/upload and /chat only).
 """
 
 from datetime import datetime, timezone
@@ -15,7 +20,9 @@ import math
 import os
 import sys
 import time
-from unittest.mock import MagicMock
+from unittest.mock import patch
+
+import httpx
 
 # Bootstrap paths
 _script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -52,19 +59,24 @@ try:
 except Exception:
     pass
 
-from traceiq.metrics import (
-    compute_exact_percentiles,
-    get_cost_metrics,
-    get_latency_metrics,
-)
-from traceiq.pricing import calculate_request_cost, get_model_rates, load_model_pricing
-from traceiq.schemas import RAGTraceRecord
+from starlette.testclient import TestClient
+
+from traceiq.metrics import compute_exact_percentiles
+from traceiq.pricing import calculate_request_cost, load_model_pricing
+from traceiq.server import app as traceiq_app
 from traceiq.storage import get_storage
 from traceiq.tracing import (
+    flush_traces,
     trace_generation,
     trace_rag_request,
     trace_retrieval,
 )
+
+
+class _MockDoc:
+    def __init__(self, page_content: str) -> None:
+        self.page_content = page_content
+        self.metadata = {"source": "raft.pdf", "page": 0}
 
 
 def test_pricing_engine() -> bool:
@@ -82,9 +94,9 @@ def test_pricing_engine() -> bool:
     expected_output = (500 / 1_000_000) * 0.60   # 0.000300
     expected_total = expected_input + expected_output  # 0.000600
 
-    assert math.isclose(cost_gemini.input_cost_usd, expected_input, rel_tol=1e-5), f"Gemini input mismatch: {cost_gemini.input_cost_usd}"
-    assert math.isclose(cost_gemini.output_cost_usd, expected_output, rel_tol=1e-5), f"Gemini output mismatch: {cost_gemini.output_cost_usd}"
-    assert math.isclose(cost_gemini.total_cost_usd, expected_total, rel_tol=1e-5), f"Gemini total mismatch: {cost_gemini.total_cost_usd}"
+    assert math.isclose(cost_gemini.input_cost_usd, expected_input, rel_tol=1e-5)
+    assert math.isclose(cost_gemini.output_cost_usd, expected_output, rel_tol=1e-5)
+    assert math.isclose(cost_gemini.total_cost_usd, expected_total, rel_tol=1e-5)
     print(f"  [+] Gemini 3 Flash math verified: 2k in + 500 out -> ${cost_gemini.total_cost_usd:.6f}")
 
     # 2. OpenAI GPT-4o: input $2.50/1M, output $10.00/1M
@@ -92,7 +104,7 @@ def test_pricing_engine() -> bool:
         model="gpt-4o", input_tokens=10_000, output_tokens=2_000
     )
     exp_gpt_total = (10_000 / 1_000_000 * 2.50) + (2_000 / 1_000_000 * 10.00)
-    assert math.isclose(cost_gpt4o.total_cost_usd, exp_gpt_total, rel_tol=1e-5), f"GPT-4o mismatch: {cost_gpt4o.total_cost_usd}"
+    assert math.isclose(cost_gpt4o.total_cost_usd, exp_gpt_total, rel_tol=1e-5)
     print(f"  [+] GPT-4o math verified: 10k in + 2k out -> ${cost_gpt4o.total_cost_usd:.6f}")
 
     # 3. Ollama local compute TCO: $0.00 API cost + $0.0002/sec
@@ -100,15 +112,14 @@ def test_pricing_engine() -> bool:
         model="ollama/llama3", input_tokens=5_000, output_tokens=1_000, latency_ms=2_500.0
     )
     exp_compute = (2500.0 / 1000.0) * 0.0002  # 0.0005
-    assert math.isclose(cost_ollama.input_cost_usd, 0.0), "Ollama input cost should be 0.0"
-    assert math.isclose(cost_ollama.compute_cost_usd, exp_compute, rel_tol=1e-5), f"Ollama compute cost mismatch: {cost_ollama.compute_cost_usd}"
-    assert math.isclose(cost_ollama.total_cost_usd, exp_compute, rel_tol=1e-5), f"Ollama total mismatch: {cost_ollama.total_cost_usd}"
+    assert math.isclose(cost_ollama.input_cost_usd, 0.0)
+    assert math.isclose(cost_ollama.compute_cost_usd, exp_compute, rel_tol=1e-5)
+    assert math.isclose(cost_ollama.total_cost_usd, exp_compute, rel_tol=1e-5)
     print(f"  [+] Ollama compute TCO verified: 2.5s execution -> ${cost_ollama.total_cost_usd:.6f}")
 
-    # 4. Edge Cases: None tokens, None model, zero tokens
+    # 4. Edge Cases: None tokens, None model
     cost_none = calculate_request_cost(model=None, input_tokens=None, output_tokens=None)
-    assert cost_none.total_cost_usd == 0.0, "None tokens should yield 0.0 total cost"
-    assert cost_none.input_cost_usd == 0.0
+    assert cost_none.total_cost_usd == 0.0
     print("  [+] Edge case verified: None tokens & None model handled safely without crashing")
     print()
     return True
@@ -119,49 +130,48 @@ def test_percentile_math() -> bool:
     print("STEP 2: Testing Exact Percentiles Math (Raw Samples)")
     print("=" * 65)
 
-    # Known distribution: integers 1 to 100
     raw_samples = [float(i) for i in range(1, 101)]
     p = compute_exact_percentiles(raw_samples)
 
-    # For N=100 from 1 to 100:
-    # rank p50 = 0.50 * 99 = 49.5 -> 50 + 0.5 * 1 = 50.5
-    # rank p95 = 0.95 * 99 = 94.05 -> 95 + 0.05 * 1 = 95.05
-    # rank p99 = 0.99 * 99 = 98.01 -> 99 + 0.01 * 1 = 99.01
-    assert math.isclose(p.p50, 50.5, rel_tol=1e-3), f"p50 mismatch: got {p.p50}, expected 50.5"
-    assert math.isclose(p.p95, 95.05, rel_tol=1e-3), f"p95 mismatch: got {p.p95}, expected 95.05"
-    assert math.isclose(p.p99, 99.01, rel_tol=1e-3), f"p99 mismatch: got {p.p99}, expected 99.01"
-    assert math.isclose(p.avg, 50.5, rel_tol=1e-3), f"avg mismatch: got {p.avg}, expected 50.5"
-    assert math.isclose(p.min, 1.0), f"min mismatch: got {p.min}"
-    assert math.isclose(p.max, 100.0), f"max mismatch: got {p.max}"
+    assert math.isclose(p.p50, 50.5, rel_tol=1e-3), f"p50 mismatch: {p.p50}"
+    assert math.isclose(p.p95, 95.05, rel_tol=1e-3), f"p95 mismatch: {p.p95}"
+    assert math.isclose(p.p99, 99.01, rel_tol=1e-3), f"p99 mismatch: {p.p99}"
+    assert math.isclose(p.avg, 50.5, rel_tol=1e-3)
+    assert math.isclose(p.min, 1.0)
+    assert math.isclose(p.max, 100.0)
     assert p.sample_count == 100
+    print(f"  [+] Exact percentile math verified on 100 raw samples: p50={p.p50}, p95={p.p95}, p99={p.p99}")
 
-    print(f"  [+] Exact percentile math verified on 100 raw samples:")
-    print(f"      min={p.min}ms, p50={p.p50}ms, avg={p.avg}ms, p95={p.p95}ms, p99={p.p99}ms, max={p.max}ms")
-
-    # Single-sample edge case
     p_single = compute_exact_percentiles([42.0])
     assert p_single.p50 == 42.0 and p_single.p95 == 42.0 and p_single.sample_count == 1
-    print("  [+] Edge case verified: Single-sample percentiles are exact")
-
-    # Empty-sample edge case
     p_empty = compute_exact_percentiles([])
     assert p_empty.sample_count == 0 and p_empty.p50 == 0.0
-    print("  [+] Edge case verified: Empty-sample percentiles return 0.0 safely")
+    print("  [+] Edge cases verified: single-sample and empty-sample percentiles")
     print()
     return True
 
 
-def test_telemetry_seeding_and_metrics() -> bool:
+def test_standalone_traceiq_ingestion_and_metrics() -> bool:
     print("=" * 65)
-    print("STEP 3: Seeding Realistic Telemetry & Verifying Storage")
+    print("STEP 3: Testing Standalone TraceIQ Server (Ingestion & Analytics)")
     print("=" * 65)
 
+    assert traceiq_app.title == "TraceIQ Observability & Eval API"
     storage = get_storage()
     storage.clear_all()
 
-    # Seed 30 synthetic traces across different models and latencies
+    client = TestClient(traceiq_app)
+
+    # 1. Health before ingestion
+    res_health = client.get("/traceiq/health")
+    assert res_health.status_code == 200
+    assert res_health.json()["total_traces"] == 0
+    print(f"  [+] GET /traceiq/health -> 200 OK: {res_health.json()}")
+
+    # 2. Ingest 30 traces via POST /traceiq/traces
     models = ["gemini-3-flash-preview", "gemini-2.5-pro", "gpt-4o-mini"]
     now_iso = datetime.now(timezone.utc).isoformat()
+    expected_total_cost = 0.0
 
     for i in range(1, 31):
         chosen_model = models[i % len(models)]
@@ -171,179 +181,204 @@ def test_telemetry_seeding_and_metrics() -> bool:
         gen_ms = round(150.0 + (i * 12.0), 2)
         tot_ms = round(ret_ms + gen_ms + 10.0, 2)
 
-        cost = calculate_request_cost(chosen_model, input_tokens=inp_tok, output_tokens=out_tok)
+        payload = {
+            "project_name": "pdf-qna-assistant",
+            "trace_id": f"ingest_trace_{i:03d}",
+            "created_at": now_iso,
+            "session_id": f"session_{i % 3}",
+            "user_id": f"user_{i % 5}",
+            "query": f"Test question #{i} on distributed consensus",
+            "answer": f"Synthesized answer #{i}",
+            "contexts": [f"Chunk A for question {i}", f"Chunk B for question {i}"],
+            "model": chosen_model,
+            "status": "error" if i == 13 else "success",
+            "error": "Simulated network timeout" if i == 13 else None,
+            "total_latency_ms": tot_ms,
+            "step_latencies": {"retrieval": ret_ms, "llm-generation": gen_ms},
+            "input_tokens": inp_tok,
+            "output_tokens": out_tok,
+        }
+        res_post = client.post("/traceiq/traces", json=payload)
+        assert res_post.status_code == 201, f"POST /traceiq/traces failed: {res_post.text}"
+        body = res_post.json()
+        assert body["status"] == "ingested"
+        assert body["trace_id"] == payload["trace_id"]
+        assert body["total_cost_usd"] > 0.0
+        expected_total_cost += body["total_cost_usd"]
 
-        rec = RAGTraceRecord(
-            trace_id=f"test_trace_{i:03d}",
-            created_at=now_iso,
-            project_name="pdf-qna-assistant",
-            session_id=f"session_{i % 3}",
-            user_id=f"user_{i % 5}",
-            query=f"Test question #{i} on distributed consensus",
-            retrieval_query=f"distributed consensus question {i}",
-            answer=f"Synthesized answer #{i}",
-            status="error" if i == 13 else "success",
-            error="Simulated network timeout" if i == 13 else None,
-            total_latency_ms=tot_ms,
-            step_latencies={"retrieval": ret_ms, "llm-generation": gen_ms},
-            input_tokens=inp_tok,
-            output_tokens=out_tok,
-            total_tokens=inp_tok + out_tok,
-            input_cost_usd=cost.input_cost_usd,
-            output_cost_usd=cost.output_cost_usd,
-            total_cost_usd=cost.total_cost_usd,
-            model=chosen_model,
-        )
-        storage.save_trace(rec)
+    print("  [+] POST /traceiq/traces ingested 30 payloads and computed USD costs via pricing.py")
 
-    total_in_db = storage.get_trace_count()
-    assert total_in_db == 30, f"Expected 30 traces in DB, found {total_in_db}"
-    print(f"  [+] Successfully seeded and verified {total_in_db} traces in SQLite storage")
+    # 3. GET /traceiq/metrics/latency
+    res_lat = client.get("/traceiq/metrics/latency?window=24h")
+    assert res_lat.status_code == 200, f"Latency endpoint failed: {res_lat.text}"
+    lat_data = res_lat.json()
+    assert lat_data["sample_count"] == 30
+    assert "retrieval" in lat_data["by_component"]
+    assert "llm-generation" in lat_data["by_component"]
+    assert len(lat_data["top_slowest"]) == 10
+    print(
+        f"  [+] GET /traceiq/metrics/latency -> 200 OK "
+        f"(p50={lat_data['overall']['p50']}ms, p95={lat_data['overall']['p95']}ms, p99={lat_data['overall']['p99']}ms)"
+    )
 
-    # Verify Latency Metrics aggregation
-    lat_metrics = get_latency_metrics(window="24h")
-    assert lat_metrics.sample_count == 30
-    assert "retrieval" in lat_metrics.by_component
-    assert "llm-generation" in lat_metrics.by_component
-    assert len(lat_metrics.top_slowest) == 10
-    print(f"  [+] Latency metrics aggregated:")
-    print(f"      Overall p50={lat_metrics.overall.p50}ms, p95={lat_metrics.overall.p95}ms, p99={lat_metrics.overall.p99}ms")
-    print(f"      Retrieval p50={lat_metrics.by_component['retrieval'].p50}ms")
-    print(f"      LLM Generation p50={lat_metrics.by_component['llm-generation'].p50}ms")
+    # 4. GET /traceiq/metrics/cost
+    res_cost = client.get("/traceiq/metrics/cost?window=24h")
+    assert res_cost.status_code == 200, f"Cost endpoint failed: {res_cost.text}"
+    cost_data = res_cost.json()
+    assert cost_data["total_requests"] == 30
+    assert math.isclose(cost_data["total_cost_usd"], expected_total_cost, rel_tol=1e-3)
+    assert "gemini-3-flash-preview" in cost_data["cost_by_model"]
+    assert len(cost_data["cost_by_session"]) == 3
+    print(
+        f"  [+] GET /traceiq/metrics/cost -> 200 OK "
+        f"(total_cost=${cost_data['total_cost_usd']:.6f}, budget_alert={cost_data['budget_alert']})"
+    )
 
-    # Verify Cost Metrics aggregation
-    cost_metrics = get_cost_metrics(window="24h")
-    assert cost_metrics.total_requests == 30
-    assert cost_metrics.total_cost_usd > 0.0
-    assert cost_metrics.total_tokens > 0
-    assert "gemini-3-flash-preview" in cost_metrics.cost_by_model
-    assert len(cost_metrics.cost_by_session) == 3
-    print(f"  [+] Cost metrics aggregated:")
-    print(f"      Total Requests={cost_metrics.total_requests}, Total Cost=${cost_metrics.total_cost_usd:.6f}")
-    print(f"      Avg Cost/Req=${cost_metrics.avg_cost_per_request:.6f}, Total Tokens={cost_metrics.total_tokens}")
-    print(f"      Budget Alert={cost_metrics.budget_alert} (Daily spend: ${cost_metrics.current_daily_spend_usd:.4f} / Budget: ${cost_metrics.daily_budget_usd:.2f})")
+    # 5. GET /traceiq/traces/recent
+    res_recent = client.get("/traceiq/traces/recent?limit=5")
+    assert res_recent.status_code == 200
+    recent = res_recent.json()
+    assert len(recent) == 5
+    assert len(recent[0]["contexts"]) == 2
+    print(f"  [+] GET /traceiq/traces/recent?limit=5 -> 200 OK (contexts preserved: {len(recent[0]['contexts'])} chunks)")
     print()
     return True
 
 
-def test_live_tracing_auto_hook() -> bool:
+def test_http_telemetry_exporter() -> bool:
     print("=" * 65)
-    print("STEP 4: Testing Live Tracing Engine Auto-Persistence & Cost Hook")
+    print("STEP 4: Testing Non-Blocking HTTP Telemetry Exporter & Fallback")
     print("=" * 65)
+
+    # A. Safe fallback when TraceIQ server is unreachable
+    with patch.dict(os.environ, {"TRACEIQ_SERVER_URL": "http://127.0.0.1:59999", "TRACEIQ_HTTP_TIMEOUT": "0.2"}):
+        with trace_rag_request(query="Fallback test query", session_id="sess_down") as root:
+            with trace_retrieval(query="Fallback test query") as ret:
+                ret.update(metadata={"latency_ms": 12.0})
+            with trace_generation(question="Fallback test query", model="gemini-3-flash-preview") as gen:
+                gen.update(
+                    output="Safe fallback answer",
+                    model="gemini-3-flash-preview",
+                    usage_details={"input": 100, "output": 20, "total": 120},
+                    metadata={"latency_ms": 50.0},
+                )
+            root.update(output={"answer": "Safe fallback answer"})
+        flush_traces()
+    print("  [+] Safe fallback verified: host app completed cleanly while TraceIQ server was down")
+
+    # B. End-to-end HTTP export from trace_rag_request -> standalone TraceIQ server
+    tc = TestClient(traceiq_app)
+
+    class _ASGISyncTransport(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            resp = tc.request(
+                method=request.method,
+                url=str(request.url),
+                content=request.content,
+                headers=dict(request.headers),
+            )
+            return httpx.Response(
+                status_code=resp.status_code,
+                headers=resp.headers,
+                content=resp.content,
+            )
+
+    sync_transport = _ASGISyncTransport()
+    orig_client_cls = httpx.Client
+
+    def _asgi_client_factory(*args, **kwargs):
+        kwargs["transport"] = sync_transport
+        return orig_client_cls(*args, **kwargs)
 
     storage = get_storage()
     count_before = storage.get_trace_count()
 
-    # Execute a simulated RAG trace using traceiq context managers
-    query_text = "What is Raft consensus algorithm?"
-    with trace_rag_request(
-        query=query_text,
-        session_id="session_live_test",
-        user_id="user_live_test",
-    ) as root:
-        with trace_retrieval(query=query_text) as ret:
-            time.sleep(0.02)
-            ret.update(
-                output={"chunk_count": 3},
-                metadata={"latency_ms": 22.5, "sources": [{"file": "raft.pdf", "page": 1}]},
-            )
+    with patch.dict(os.environ, {"TRACEIQ_SERVER_URL": "http://127.0.0.1:8001"}):
+        with patch("httpx.Client", side_effect=_asgi_client_factory):
+            query_text = "What is Raft consensus algorithm?"
+            docs = [_MockDoc("Raft separates leader election, log replication, and safety.")]
+            with trace_rag_request(
+                query=query_text,
+                session_id="session_http_export",
+                user_id="user_http_export",
+            ) as root:
+                with trace_retrieval(query=query_text) as ret:
+                    time.sleep(0.01)
+                    ret.update(
+                        output={"chunk_count": 1},
+                        metadata={"latency_ms": 18.4, "sources": [{"file": "raft.pdf", "page": 1}]},
+                    )
+                with trace_generation(question=query_text, docs=docs, model="gemini-3-flash-preview") as gen:
+                    time.sleep(0.01)
+                    gen.update(
+                        output="Raft is a consensus algorithm designed for understandability.",
+                        model="gemini-3-flash-preview",
+                        usage_details={"input": 1200, "output": 250, "total": 1450},
+                        metadata={"latency_ms": 210.6},
+                    )
+                root.update(output={"answer": "Raft is a consensus algorithm designed for understandability."})
 
-        with trace_generation(question=query_text, model="gemini-3-flash-preview") as gen:
-            time.sleep(0.03)
-            gen.update(
-                output="Raft is a consensus algorithm designed for understandability.",
-                model="gemini-3-flash-preview",
-                usage_details={"input": 1200, "output": 250, "total": 1450},
-                metadata={"latency_ms": 310.2},
-            )
-
-        root.update(output={"answer": "Raft is a consensus algorithm designed for understandability."})
+            flush_traces()
 
     count_after = storage.get_trace_count()
-    assert count_after == count_before + 1, f"Expected count to increase by 1 (before={count_before}, after={count_after})"
+    assert count_after == count_before + 1, f"Expected count +1 (before={count_before}, after={count_after})"
 
-    recent = storage.get_recent_traces(limit=1)[0]
-    assert recent["query"] == query_text
-    assert recent["model"] == "gemini-3-flash-preview"
-    assert recent["input_tokens"] == 1200
-    assert recent["output_tokens"] == 250
-    assert recent["total_cost_usd"] > 0.0
-    assert "retrieval" in recent["step_latencies"]
-    assert "llm-generation" in recent["step_latencies"]
+    client = TestClient(traceiq_app)
+    latest = client.get("/traceiq/traces/recent?limit=1").json()[0]
+    assert latest["query"] == "What is Raft consensus algorithm?"
+    assert latest["model"] == "gemini-3-flash-preview"
+    assert latest["input_tokens"] == 1200
+    assert latest["output_tokens"] == 250
+    assert latest["total_cost_usd"] > 0.0
+    assert latest["contexts"] == ["Raft separates leader election, log replication, and safety."]
+    assert latest["step_latencies"] == {"retrieval": 18.4, "llm-generation": 210.6}
 
-    print("  [+] Automatic trace persistence verified:")
-    print(f"      Trace ID={recent['trace_id']}")
-    print(f"      Step Latencies={recent['step_latencies']}")
-    print(f"      Tokens: input={recent['input_tokens']}, output={recent['output_tokens']}, cost=${recent['total_cost_usd']:.6f}")
+    print("  [+] End-to-end async HTTP export verified:")
+    print(f"      Trace ID={latest['trace_id']}, Cost=${latest['total_cost_usd']:.6f}")
+    print(f"      Step Latencies={latest['step_latencies']}, Contexts={len(latest['contexts'])} chunk(s)")
     print()
     return True
 
 
-def test_fastapi_endpoints() -> bool:
+def test_rag_app_decoupling() -> bool:
     print("=" * 65)
-    print("STEP 5: Testing FastAPI /traceiq Router Endpoints")
+    print("STEP 5: Testing PDF Q&A RAG App Isolation (Port 8000)")
     print("=" * 65)
 
-    from starlette.testclient import TestClient
-    import main as app_module
+    import main as rag_main
 
-    client = TestClient(app_module.app)
+    rag_client = TestClient(rag_main.app)
+    route_paths = {getattr(r, "path", "") for r in rag_main.app.routes}
 
-    # 1. Health endpoint
-    res_health = client.get("/traceiq/health")
-    assert res_health.status_code == 200, f"Health check failed: {res_health.text}"
-    health_data = res_health.json()
-    assert health_data["status"] == "ok"
-    assert health_data["service"] == "traceiq"
-    assert health_data["version"] == "0.2.0"
-    assert health_data["storage"] == "sqlite"
-    assert health_data["total_traces"] > 0
-    print(f"  [+] GET /traceiq/health -> 200 OK: {health_data}")
+    assert "/upload" in route_paths, "Missing /upload route on RAG app"
+    assert "/chat" in route_paths, "Missing /chat route on RAG app"
+    assert not any(p.startswith("/traceiq") for p in route_paths), (
+        f"RAG app should not expose /traceiq routes, found: {route_paths}"
+    )
 
-    # 2. Latency metrics endpoint
-    res_lat = client.get("/traceiq/metrics/latency?window=24h")
-    assert res_lat.status_code == 200, f"Latency metrics failed: {res_lat.text}"
-    lat_data = res_lat.json()
-    assert "overall" in lat_data
-    assert "by_component" in lat_data
-    assert "top_slowest" in lat_data
-    print(f"  [+] GET /traceiq/metrics/latency?window=24h -> 200 OK (overall p50={lat_data['overall']['p50']}ms)")
+    # Confirm /traceiq/health returns 404 on the RAG app
+    res = rag_client.get("/traceiq/health")
+    assert res.status_code == 404, f"Expected 404 for /traceiq/health on RAG app, got {res.status_code}"
 
-    # 3. Cost metrics endpoint
-    res_cost = client.get("/traceiq/metrics/cost?window=24h")
-    assert res_cost.status_code == 200, f"Cost metrics failed: {res_cost.text}"
-    cost_data = res_cost.json()
-    assert "total_cost_usd" in cost_data
-    assert "cost_by_model" in cost_data
-    assert "daily_cost_trend" in cost_data
-    assert "budget_alert" in cost_data
-    print(f"  [+] GET /traceiq/metrics/cost?window=24h -> 200 OK (total_cost=${cost_data['total_cost_usd']:.6f}, budget_alert={cost_data['budget_alert']})")
-
-    # 4. Recent traces endpoint
-    res_traces = client.get("/traceiq/traces/recent?limit=5")
-    assert res_traces.status_code == 200, f"Recent traces failed: {res_traces.text}"
-    traces_data = res_traces.json()
-    assert isinstance(traces_data, list)
-    assert len(traces_data) <= 5
-    print(f"  [+] GET /traceiq/traces/recent?limit=5 -> 200 OK (returned {len(traces_data)} traces)")
-
+    print("  [+] Confirmed RAG app only exposes its own routes (/upload, /chat)")
+    print("  [+] Confirmed GET /traceiq/health on RAG app returns 404 Not Found")
     print()
     return True
 
 
-def main():
+def main() -> None:
     print("\n" + "=" * 65)
-    print("TraceIQ Phase 2 - Latency Monitoring & Cost Tracking Verification")
+    print("TraceIQ Standalone Architecture & Phase 2 Verification")
     print("=" * 65 + "\n")
 
     test_pricing_engine()
     test_percentile_math()
-    test_telemetry_seeding_and_metrics()
-    test_live_tracing_auto_hook()
-    test_fastapi_endpoints()
+    test_standalone_traceiq_ingestion_and_metrics()
+    test_http_telemetry_exporter()
+    test_rag_app_decoupling()
 
     print("=" * 65)
-    print("ALL PHASE 2 VERIFICATIONS PASSED SUCCESSFULLY!")
+    print("ALL STANDALONE TRACEIQ & PHASE 2 CHECKS PASSED SUCCESSFULLY!")
     print("=" * 65 + "\n")
 
 

@@ -45,6 +45,8 @@ class TraceIQConfig:
         self.project_name: str = os.getenv("TRACEIQ_PROJECT_NAME", "pdf-qna-assistant")
         self.database_url: Optional[str] = os.getenv("TRACEIQ_DATABASE_URL")
         self.daily_budget_usd: float = float(os.getenv("TRACEIQ_DAILY_BUDGET_USD", "10.0"))
+        self.server_url: str = os.getenv("TRACEIQ_SERVER_URL", "http://127.0.0.1:8001").rstrip("/")
+        self.http_timeout: float = float(os.getenv("TRACEIQ_HTTP_TIMEOUT", "2.0"))
         self.debug: bool = os.getenv("TRACEIQ_DEBUG", "false").lower() in ("1", "true", "yes")
 
     @property
