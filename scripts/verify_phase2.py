@@ -29,11 +29,6 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 _workspace_root = os.path.abspath(os.path.join(_script_dir, ".."))
 _backend_dir = os.path.join(_workspace_root, "PDF qna Assistant", "backend")
 
-# Ensure user site-packages are discovered on environments with strict AppLocker/WDAC policies
-_user_site = os.path.expanduser(r"~\AppData\Roaming\Python\Python310\site-packages")
-if os.path.isdir(_user_site) and _user_site not in sys.path:
-    sys.path.insert(0, _user_site)
-
 for _p in [_workspace_root, _backend_dir]:
     if _p not in sys.path:
         sys.path.insert(0, _p)

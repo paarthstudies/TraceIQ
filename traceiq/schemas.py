@@ -132,6 +132,87 @@ class TraceIngestResponse(BaseModel):
     trace: RAGTraceRecord
 
 
+class DeterministicCheckResult(BaseModel):
+    """Outcome of a single deterministic quality rule."""
+    check_name: str
+    passed: bool
+    skipped: bool = False
+    score: Optional[float] = None
+    details: Optional[str] = None
+
+
+class DeterministicEvalSummary(BaseModel):
+    """Aggregated outcome of all deterministic checks for one evaluation."""
+    passed: bool
+    pass_rate: float
+    checks: Dict[str, DeterministicCheckResult] = Field(default_factory=dict)
+
+
+class RagasScores(BaseModel):
+    """RAGAS semantic evaluation scores (None when skipped or unavailable)."""
+    faithfulness: Optional[float] = None
+    answer_relevancy: Optional[float] = None
+    context_precision: Optional[float] = None
+    context_recall: Optional[float] = None
+    hallucination: Optional[float] = None
+    status: str = "completed"  # completed, partial, skipped, error
+    errors: Dict[str, str] = Field(default_factory=dict)
+
+
+class EvalRunRequest(BaseModel):
+    """Request payload for POST /traceiq/eval/run."""
+    trace_id: Optional[str] = None
+    project_name: str = "pdf-qna-assistant"
+    query: Optional[str] = None
+    answer: Optional[str] = None
+    contexts: Optional[List[str]] = None
+    ground_truth: Optional[str] = None
+    run_deterministic: bool = True
+    run_ragas: bool = True
+    require_citations: bool = False
+    require_json: bool = False
+    required_keywords: Optional[List[str]] = None
+
+
+class EvalRecord(BaseModel):
+    """Persisted evaluation result combining deterministic checks and RAGAS scores."""
+    eval_id: str
+    trace_id: Optional[str] = None
+    created_at: str = Field(description="UTC ISO timestamp")
+    project_name: str = "pdf-qna-assistant"
+    query: str
+    answer: Optional[str] = None
+    contexts: List[str] = Field(default_factory=list)
+    ground_truth: Optional[str] = None
+    deterministic_passed: bool = True
+    deterministic_pass_rate: float = 1.0
+    deterministic_checks: Dict[str, DeterministicCheckResult] = Field(default_factory=dict)
+    faithfulness: Optional[float] = None
+    answer_relevancy: Optional[float] = None
+    context_precision: Optional[float] = None
+    context_recall: Optional[float] = None
+    hallucination: Optional[float] = None
+    ragas_status: str = "skipped"
+    ragas_errors: Dict[str, str] = Field(default_factory=dict)
+    eval_latency_ms: float = 0.0
+
+
+class QualityMetricsResponse(BaseModel):
+    """Windowed RAG quality summary for GET /traceiq/metrics/quality."""
+    window: str
+    total_evals: int
+    deterministic_pass_rate: float = 0.0
+    check_pass_rates: Dict[str, float] = Field(default_factory=dict)
+    avg_faithfulness: Optional[float] = None
+    avg_answer_relevancy: Optional[float] = None
+    avg_context_precision: Optional[float] = None
+    avg_context_recall: Optional[float] = None
+    avg_hallucination: Optional[float] = None
+    hallucination_rate: Optional[float] = None
+    lowest_faithfulness_traces: List[Dict[str, Any]] = Field(default_factory=list)
+    recent_evals: List[Dict[str, Any]] = Field(default_factory=list)
+
+
 class CostBreakdown(BaseModel):
     """Calculated cost metrics for an LLM generation or complete request."""
     model: str

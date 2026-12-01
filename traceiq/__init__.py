@@ -8,12 +8,23 @@ automatic no-op fallback, token usage extraction, and latency profiling.
 import os
 import sys
 
-# Ensure user site-packages are discovered on environments with strict AppLocker/WDAC policies
-_user_site = os.path.expanduser(r"~\AppData\Roaming\Python\Python310\site-packages")
-if os.path.isdir(_user_site) and _user_site not in sys.path:
-    sys.path.insert(0, _user_site)
+# Only append user site-packages as fallback if active venv lacks pydantic_core
+try:
+    import pydantic_core  # noqa: F401
+except (ImportError, OSError):
+    _user_site = os.path.expanduser(r"~\AppData\Roaming\Python\Python310\site-packages")
+    if os.path.isdir(_user_site) and _user_site not in sys.path:
+        sys.path.append(_user_site)
 
 from traceiq.config import TraceIQConfig, get_config, is_langfuse_enabled
+from traceiq.evals import (
+    evaluate_ragas,
+    evaluate_ragas_async,
+    get_quality_metrics,
+    run_deterministic_checks,
+    run_evaluation,
+    run_evaluation_async,
+)
 from traceiq.metrics import (
     compute_exact_percentiles,
     get_cost_metrics,
@@ -34,13 +45,19 @@ from traceiq.schemas import (
     LatencyMetricsResponse,
     LatencyPercentiles,
     ObservationType,
+    QualityMetricsResponse,
     RAGTraceRecord,
+    RagasScores,
     RetrievedChunkSchema,
     RetrievalSpanMetadata,
     SourceCitationSchema,
     TokenUsage,
     TraceIngestRequest,
     TraceIngestResponse,
+    DeterministicCheckResult,
+    DeterministicEvalSummary,
+    EvalRecord,
+    EvalRunRequest,
 )
 from traceiq.storage import TraceStorage, get_storage
 from traceiq.tracing import (
@@ -105,4 +122,17 @@ __all__ = [
     "CostMetricsResponse",
     "TraceIngestRequest",
     "TraceIngestResponse",
+    # Evals (Phase 3)
+    "run_deterministic_checks",
+    "evaluate_ragas",
+    "evaluate_ragas_async",
+    "run_evaluation",
+    "run_evaluation_async",
+    "get_quality_metrics",
+    "DeterministicCheckResult",
+    "DeterministicEvalSummary",
+    "RagasScores",
+    "EvalRunRequest",
+    "EvalRecord",
+    "QualityMetricsResponse",
 ]

@@ -14,14 +14,12 @@ import os
 import sys
 import uuid
 
-# Ensure workspace root and user site-packages are available regardless of CWD
+# Ensure workspace root is available regardless of CWD
 _this_dir = os.path.dirname(os.path.abspath(__file__))
 _workspace_root = os.path.abspath(os.path.join(_this_dir, ".."))
-_user_site = os.path.expanduser(r"~\AppData\Roaming\Python\Python310\site-packages")
 
-for _p in [_user_site, _workspace_root]:
-    if os.path.isdir(_p) and _p not in sys.path:
-        sys.path.insert(0, _p)
+if _workspace_root not in sys.path:
+    sys.path.insert(0, _workspace_root)
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,7 +43,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="TraceIQ Observability & Eval API",
     description="Standalone observability, cost tracking, and evaluation API for RAG systems.",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 

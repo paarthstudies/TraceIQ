@@ -9,10 +9,18 @@ Exposes read-only REST endpoints under /traceiq for:
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
+from traceiq.evals.engine import get_quality_metrics, run_evaluation_async
 from traceiq.metrics import get_cost_metrics, get_latency_metrics
-from traceiq.schemas import CostMetricsResponse, LatencyMetricsResponse, RAGTraceRecord
+from traceiq.schemas import (
+    CostMetricsResponse,
+    EvalRecord,
+    EvalRunRequest,
+    LatencyMetricsResponse,
+    QualityMetricsResponse,
+    RAGTraceRecord,
+)
 from traceiq.storage import get_storage
 
 router = APIRouter(tags=["traceiq"])
@@ -23,12 +31,14 @@ async def get_health() -> Dict[str, Any]:
     """Check TraceIQ service and storage health."""
     storage = get_storage()
     total_traces = storage.get_trace_count()
+    total_evals = storage.get_eval_count()
     return {
         "status": "ok",
         "service": "traceiq",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "storage": "sqlite" if storage.is_sqlite else "postgresql",
         "total_traces": total_traces,
+        "total_evals": total_evals,
     }
 
 
@@ -80,3 +90,34 @@ async def get_recent_traces(
     """Retrieve the most recent traces recorded by TraceIQ."""
     storage = get_storage()
     return storage.get_recent_traces(limit=limit, project_name=project_name)
+
+
+@router.post("/eval/run", response_model=EvalRecord, status_code=201)
+async def run_eval(request: EvalRunRequest) -> EvalRecord:
+    """
+    Run deterministic checks and/or RAGAS quality evaluations on a stored trace_id
+    or inline RAG payload, and persist the evaluation record.
+    """
+    try:
+        return await run_evaluation_async(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/metrics/quality", response_model=QualityMetricsResponse)
+async def get_quality(
+    window: str = Query(
+        default="24h",
+        description="Time window for quality metrics: '1h', '24h', '7d', or 'all'",
+    ),
+    project_name: Optional[str] = Query(
+        default=None, description="Filter quality metrics by project name"
+    ),
+    limit_recent: int = Query(
+        default=10, ge=1, le=100, description="Number of recent/lowest evals to return"
+    ),
+) -> QualityMetricsResponse:
+    """Retrieve windowed RAG quality metrics (deterministic pass rates + RAGAS averages)."""
+    return get_quality_metrics(
+        window=window, project_name=project_name, limit_recent=limit_recent
+    )

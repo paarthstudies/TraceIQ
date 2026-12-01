@@ -98,6 +98,33 @@ class TraceStorage:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_project ON traces(project_name);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_session ON traces(session_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_traces_status ON traces(status);")
+
+                conn.execute("""
+                CREATE TABLE IF NOT EXISTS evals (
+                    eval_id TEXT PRIMARY KEY,
+                    trace_id TEXT,
+                    created_at TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    answer TEXT,
+                    contexts TEXT,
+                    ground_truth TEXT,
+                    deterministic_passed INTEGER NOT NULL,
+                    deterministic_pass_rate REAL NOT NULL,
+                    deterministic_checks TEXT,
+                    faithfulness REAL,
+                    answer_relevancy REAL,
+                    context_precision REAL,
+                    context_recall REAL,
+                    hallucination REAL,
+                    ragas_status TEXT NOT NULL,
+                    ragas_errors TEXT,
+                    eval_latency_ms REAL DEFAULT 0.0
+                );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_created_at ON evals(created_at);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_trace_id ON evals(trace_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_project ON evals(project_name);")
                 conn.commit()
 
     def save_trace(self, record: Union[RAGTraceRecord, Dict[str, Any]]) -> str:
@@ -221,6 +248,16 @@ class TraceStorage:
             rows = cursor.fetchall()
             return [self._row_to_dict(row) for row in rows]
 
+    def get_trace_by_id(self, trace_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch a single trace by its trace_id."""
+        if not self.is_sqlite:
+            return None
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM traces WHERE trace_id = ?", (trace_id,)
+            ).fetchone()
+            return self._row_to_dict(row) if row else None
+
     def get_trace_count(self) -> int:
         """Return total count of persisted traces."""
         if not self.is_sqlite:
@@ -229,12 +266,140 @@ class TraceStorage:
             cursor = conn.execute("SELECT COUNT(*) FROM traces")
             return cursor.fetchone()[0]
 
+    def save_eval(self, record: Union[Any, Dict[str, Any]]) -> str:
+        """Insert or replace an evaluation record in the evals table."""
+        data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
+        eval_id = data.get("eval_id") or f"eval_{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+        created_at = data.get("created_at") or datetime.now(timezone.utc).isoformat()
+        project_name = data.get("project_name") or "pdf-qna-assistant"
+
+        contexts_json = json.dumps(data.get("contexts") or [])
+        checks_json = json.dumps(data.get("deterministic_checks") or {})
+        errors_json = json.dumps(data.get("ragas_errors") or {})
+
+        if self.is_sqlite:
+            with self._get_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO evals (
+                        eval_id, trace_id, created_at, project_name, query, answer,
+                        contexts, ground_truth, deterministic_passed, deterministic_pass_rate,
+                        deterministic_checks, faithfulness, answer_relevancy,
+                        context_precision, context_recall, hallucination,
+                        ragas_status, ragas_errors, eval_latency_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        eval_id,
+                        data.get("trace_id"),
+                        created_at,
+                        project_name,
+                        data.get("query", ""),
+                        data.get("answer"),
+                        contexts_json,
+                        data.get("ground_truth"),
+                        1 if data.get("deterministic_passed", True) else 0,
+                        float(data.get("deterministic_pass_rate", 1.0)),
+                        checks_json,
+                        data.get("faithfulness"),
+                        data.get("answer_relevancy"),
+                        data.get("context_precision"),
+                        data.get("context_recall"),
+                        data.get("hallucination"),
+                        data.get("ragas_status", "skipped"),
+                        errors_json,
+                        float(data.get("eval_latency_ms", 0.0)),
+                    ),
+                )
+                conn.commit()
+            return eval_id
+        raise NotImplementedError("PostgreSQL save_eval requires SQLAlchemy engine.")
+
+    def _window_cutoff(self, window: str) -> Optional[datetime]:
+        now = datetime.now(timezone.utc)
+        win = window.lower().strip()
+        if win == "1h":
+            return now - timedelta(hours=1)
+        if win == "24h":
+            return now - timedelta(hours=24)
+        if win == "7d":
+            return now - timedelta(days=7)
+        if win == "all":
+            return None
+        return now - timedelta(hours=24)
+
+    def get_evals_in_window(
+        self, window: str = "24h", project_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Fetch all evaluation records within a time window."""
+        if not self.is_sqlite:
+            return []
+
+        cutoff = self._window_cutoff(window)
+        query = "SELECT * FROM evals"
+        conditions: List[str] = []
+        params: List[Any] = []
+
+        if cutoff is not None:
+            conditions.append("created_at >= ?")
+            params.append(cutoff.isoformat())
+        if project_name:
+            conditions.append("project_name = ?")
+            params.append(project_name)
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+        query += " ORDER BY created_at DESC"
+
+        with self._get_connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [self._eval_row_to_dict(row) for row in rows]
+
+    def get_recent_evals(
+        self, limit: int = 20, project_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Fetch the most recent evaluation records."""
+        if not self.is_sqlite:
+            return []
+        query = "SELECT * FROM evals"
+        params: List[Any] = []
+        if project_name:
+            query += " WHERE project_name = ?"
+            params.append(project_name)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        with self._get_connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [self._eval_row_to_dict(row) for row in rows]
+
+    def get_eval_count(self) -> int:
+        """Return total count of persisted evaluations."""
+        if not self.is_sqlite:
+            return 0
+        with self._get_connection() as conn:
+            return conn.execute("SELECT COUNT(*) FROM evals").fetchone()[0]
+
     def clear_all(self) -> None:
-        """Clear all records from traces table (primarily for tests)."""
+        """Clear all records from traces and evals tables (primarily for tests)."""
         if self.is_sqlite:
             with self._get_connection() as conn:
                 conn.execute("DELETE FROM traces;")
+                conn.execute("DELETE FROM evals;")
                 conn.commit()
+
+    def _eval_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        """Convert an eval database row into a dictionary with deserialized JSON fields."""
+        d = dict(row)
+        d["deterministic_passed"] = bool(d.get("deterministic_passed"))
+        for col, default in (("contexts", []), ("deterministic_checks", {}), ("ragas_errors", {})):
+            raw = d.get(col)
+            if raw:
+                try:
+                    d[col] = json.loads(raw)
+                except Exception:
+                    d[col] = default
+            else:
+                d[col] = default
+        return d
 
     def _row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
         """Convert a database row into a dictionary with deserialized JSON fields."""
