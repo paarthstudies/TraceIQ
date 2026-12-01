@@ -1,0 +1,32 @@
+[
+  {
+    "id": "golden_001",
+    "query": "What is deadlock prevention?",
+    "ground_truth": "Deadlock prevention invalidates at least one of the four necessary Coffman conditions.",
+    "expected_contexts": [
+      "Deadlock prevention works by invalidating one of the four Coffman conditions: mutual exclusion, hold and wait, no preemption, or circular wait."
+    ],
+    "require_citations": true,
+    "required_keywords": ["Coffman"]
+  },
+  {
+    "id": "golden_002",
+    "query": "How does Raft elect a leader?",
+    "ground_truth": "Raft elects a leader using randomized election timeouts and majority votes.",
+    "expected_contexts": [
+      "In Raft, nodes use randomized election timeouts and majority votes from cluster peers to elect a single leader."
+    ],
+    "require_citations": true,
+    "required_keywords": ["randomized", "majority"]
+  },
+  {
+    "id": "golden_003",
+    "query": "What is Retrieval-Augmented Generation (RAG)?",
+    "ground_truth": "RAG combines vector retrieval of external documents with LLM generation to ground answers.",
+    "expected_contexts": [
+      "Retrieval-Augmented Generation (RAG) retrieves relevant external chunks from a vector store and supplies them as context to an LLM."
+    ],
+    "require_citations": false,
+    "required_keywords": ["context"]
+  }
+]

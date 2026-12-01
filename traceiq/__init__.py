@@ -36,6 +36,17 @@ from traceiq.pricing import (
     load_model_pricing,
     register_model_pricing,
 )
+from traceiq.regression import (
+    DEFAULT_GOLDEN_DATASET_PATH,
+    create_baseline_async,
+    diagnose_root_causes,
+    load_baseline_snapshot,
+    load_golden_dataset,
+    run_regression,
+    run_regression_async,
+    save_baseline_snapshot,
+    save_golden_dataset,
+)
 from traceiq.router import router as traceiq_router
 from traceiq.schemas import (
     CostBreakdown,
@@ -58,6 +69,15 @@ from traceiq.schemas import (
     DeterministicEvalSummary,
     EvalRecord,
     EvalRunRequest,
+    GoldenTestCase,
+    CandidateItemResponse,
+    RegressionThresholds,
+    BaselineItemResult,
+    BaselineSnapshot,
+    RootCauseFinding,
+    RegressionBaselineRequest,
+    RegressionRunRequest,
+    RegressionRunResult,
 )
 from traceiq.storage import TraceStorage, get_storage
 from traceiq.tracing import (
@@ -73,7 +93,7 @@ from traceiq.tracing import (
     trace_retrieval,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"
 
 __all__ = [
     # Core client and lifecycle
@@ -135,4 +155,23 @@ __all__ = [
     "EvalRunRequest",
     "EvalRecord",
     "QualityMetricsResponse",
+    # Regression & CI Gate (Phase 4)
+    "DEFAULT_GOLDEN_DATASET_PATH",
+    "load_golden_dataset",
+    "save_golden_dataset",
+    "save_baseline_snapshot",
+    "load_baseline_snapshot",
+    "create_baseline_async",
+    "run_regression_async",
+    "run_regression",
+    "diagnose_root_causes",
+    "GoldenTestCase",
+    "CandidateItemResponse",
+    "RegressionThresholds",
+    "BaselineItemResult",
+    "BaselineSnapshot",
+    "RootCauseFinding",
+    "RegressionBaselineRequest",
+    "RegressionRunRequest",
+    "RegressionRunResult",
 ]

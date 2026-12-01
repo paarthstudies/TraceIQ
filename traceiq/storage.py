@@ -125,6 +125,29 @@ class TraceStorage:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_created_at ON evals(created_at);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_trace_id ON evals(trace_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_evals_project ON evals(project_name);")
+
+                conn.execute("""
+                CREATE TABLE IF NOT EXISTS baselines (
+                    baseline_name TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    dataset_path TEXT,
+                    payload TEXT NOT NULL
+                );
+                """)
+
+                conn.execute("""
+                CREATE TABLE IF NOT EXISTS regression_runs (
+                    run_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    baseline_name TEXT NOT NULL,
+                    project_name TEXT NOT NULL,
+                    passed INTEGER NOT NULL,
+                    payload TEXT NOT NULL
+                );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_reg_runs_created_at ON regression_runs(created_at);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_reg_runs_baseline ON regression_runs(baseline_name);")
                 conn.commit()
 
     def save_trace(self, record: Union[RAGTraceRecord, Dict[str, Any]]) -> str:
@@ -378,12 +401,97 @@ class TraceStorage:
         with self._get_connection() as conn:
             return conn.execute("SELECT COUNT(*) FROM evals").fetchone()[0]
 
+    def save_baseline(self, snapshot: Union[Any, Dict[str, Any]]) -> str:
+        """Insert or replace a named baseline snapshot."""
+        data = snapshot.model_dump() if hasattr(snapshot, "model_dump") else dict(snapshot)
+        name = data["baseline_name"]
+        created_at = data.get("created_at") or datetime.now(timezone.utc).isoformat()
+        project_name = data.get("project_name") or "pdf-qna-assistant"
+        dataset_path = data.get("dataset_path")
+        payload_json = json.dumps(data)
+
+        if self.is_sqlite:
+            with self._get_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO baselines (
+                        baseline_name, created_at, project_name, dataset_path, payload
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (name, created_at, project_name, dataset_path, payload_json),
+                )
+                conn.commit()
+            return name
+        raise NotImplementedError("PostgreSQL save_baseline requires SQLAlchemy engine.")
+
+    def get_baseline(self, baseline_name: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a named baseline snapshot dict, or None if not found."""
+        if not self.is_sqlite:
+            return None
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT payload FROM baselines WHERE baseline_name = ?", (baseline_name,)
+            ).fetchone()
+            if not row:
+                return None
+            return json.loads(row["payload"])
+
+    def save_regression_run(self, result: Union[Any, Dict[str, Any]]) -> str:
+        """Persist a regression run result."""
+        data = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+        run_id = data["run_id"]
+        created_at = data.get("created_at") or datetime.now(timezone.utc).isoformat()
+        baseline_name = data["baseline_name"]
+        project_name = data.get("project_name") or "pdf-qna-assistant"
+        passed = 1 if data.get("passed", False) else 0
+        payload_json = json.dumps(data)
+
+        if self.is_sqlite:
+            with self._get_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO regression_runs (
+                        run_id, created_at, baseline_name, project_name, passed, payload
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (run_id, created_at, baseline_name, project_name, passed, payload_json),
+                )
+                conn.commit()
+            return run_id
+        raise NotImplementedError("PostgreSQL save_regression_run requires SQLAlchemy engine.")
+
+    def get_regression_runs(
+        self, limit: int = 20, baseline_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Retrieve recent regression run results."""
+        if not self.is_sqlite:
+            return []
+        query = "SELECT payload FROM regression_runs"
+        params: List[Any] = []
+        if baseline_name:
+            query += " WHERE baseline_name = ?"
+            params.append(baseline_name)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        with self._get_connection() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [json.loads(r["payload"]) for r in rows]
+
+    def get_regression_run_count(self) -> int:
+        """Return total count of persisted regression runs."""
+        if not self.is_sqlite:
+            return 0
+        with self._get_connection() as conn:
+            return conn.execute("SELECT COUNT(*) FROM regression_runs").fetchone()[0]
+
     def clear_all(self) -> None:
-        """Clear all records from traces and evals tables (primarily for tests)."""
+        """Clear all records from traces, evals, baselines, and regression_runs (primarily for tests)."""
         if self.is_sqlite:
             with self._get_connection() as conn:
                 conn.execute("DELETE FROM traces;")
                 conn.execute("DELETE FROM evals;")
+                conn.execute("DELETE FROM baselines;")
+                conn.execute("DELETE FROM regression_runs;")
                 conn.commit()
 
     def _eval_row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:

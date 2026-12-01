@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="TraceIQ Observability & Eval API",
     description="Standalone observability, cost tracking, and evaluation API for RAG systems.",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 

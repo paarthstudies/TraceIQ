@@ -13,13 +13,18 @@ from fastapi import APIRouter, HTTPException, Query
 
 from traceiq.evals.engine import get_quality_metrics, run_evaluation_async
 from traceiq.metrics import get_cost_metrics, get_latency_metrics
+from traceiq.regression.engine import create_baseline_async, run_regression_async
 from traceiq.schemas import (
+    BaselineSnapshot,
     CostMetricsResponse,
     EvalRecord,
     EvalRunRequest,
     LatencyMetricsResponse,
     QualityMetricsResponse,
     RAGTraceRecord,
+    RegressionBaselineRequest,
+    RegressionRunRequest,
+    RegressionRunResult,
 )
 from traceiq.storage import get_storage
 
@@ -32,13 +37,15 @@ async def get_health() -> Dict[str, Any]:
     storage = get_storage()
     total_traces = storage.get_trace_count()
     total_evals = storage.get_eval_count()
+    total_regression_runs = storage.get_regression_run_count()
     return {
         "status": "ok",
         "service": "traceiq",
-        "version": "0.3.0",
+        "version": "0.4.0",
         "storage": "sqlite" if storage.is_sqlite else "postgresql",
         "total_traces": total_traces,
         "total_evals": total_evals,
+        "total_regression_runs": total_regression_runs,
     }
 
 
@@ -121,3 +128,39 @@ async def get_quality(
     return get_quality_metrics(
         window=window, project_name=project_name, limit_recent=limit_recent
     )
+
+
+@router.post("/regression/baseline", response_model=BaselineSnapshot, status_code=201)
+async def create_regression_baseline(
+    request: RegressionBaselineRequest,
+) -> BaselineSnapshot:
+    """Create and persist a named baseline snapshot from a golden dataset."""
+    try:
+        return await create_baseline_async(request)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/regression/run", response_model=RegressionRunResult)
+async def run_regression_gate(
+    request: RegressionRunRequest,
+) -> RegressionRunResult:
+    """Run regression checks against a named baseline with automated root-cause attribution."""
+    try:
+        return await run_regression_async(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/regression/runs", response_model=List[RegressionRunResult])
+async def list_regression_runs(
+    limit: int = Query(default=20, ge=1, le=100, description="Max runs to return"),
+    baseline_name: Optional[str] = Query(
+        default=None, description="Filter runs by baseline name"
+    ),
+) -> List[Dict[str, Any]]:
+    """List recent persisted regression test runs."""
+    storage = get_storage()
+    return storage.get_regression_runs(limit=limit, baseline_name=baseline_name)
