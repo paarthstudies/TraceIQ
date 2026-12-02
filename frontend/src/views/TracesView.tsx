@@ -5,16 +5,22 @@ import { formatMs, formatTime, formatUsd, RAGTraceRecord } from "../api/traceiq"
 interface TracesViewProps {
   traces: RAGTraceRecord[];
   loading: boolean;
+  initialSearch?: string;
   onSelectTrace: (trace: RAGTraceRecord) => void;
 }
 
 export const TracesView: React.FC<TracesViewProps> = ({
   traces,
   loading,
+  initialSearch = "",
   onSelectTrace,
 }) => {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<"all" | "success" | "error">("all");
+
+  React.useEffect(() => {
+    setSearch(initialSearch);
+  }, [initialSearch]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -33,7 +39,7 @@ export const TracesView: React.FC<TracesViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Filter Toolbar */}
-      <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="tiq-card rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -41,7 +47,7 @@ export const TracesView: React.FC<TracesViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by query, trace_id, model, or session..."
-            className="w-full bg-[#090B10] border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60"
+            className="w-full bg-[#07050E] border border-violet-500/20 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-violet-400/60"
           />
         </div>
 
@@ -52,8 +58,8 @@ export const TracesView: React.FC<TracesViewProps> = ({
               onClick={() => setStatusFilter(s)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors border ${
                 statusFilter === s
-                  ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
-                  : "bg-[#090B10] text-slate-400 border-slate-800 hover:text-slate-200"
+                  ? "tiq-pill-active text-white border-violet-400/40"
+                  : "bg-[#07050E] text-slate-400 border-violet-500/15 hover:text-slate-200"
               }`}
             >
               {s}
@@ -63,10 +69,10 @@ export const TracesView: React.FC<TracesViewProps> = ({
       </div>
 
       {/* Traces Table */}
-      <div className="bg-[#111520] border border-slate-800/80 rounded-2xl overflow-hidden">
+      <div className="tiq-card rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#0D111A] border-b border-slate-800/80 text-slate-400">
+            <thead className="bg-[#0B0816] border-b border-violet-500/15 text-slate-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Trace ID</th>

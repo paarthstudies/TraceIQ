@@ -5,48 +5,53 @@ interface SparklineProps {
   values: number[];
   color?: string;
   height?: number;
+  fallbackSeries?: number[];
 }
 
 export const Sparkline: React.FC<SparklineProps> = ({
   values,
-  color = "#22D3EE",
-  height = 32,
+  color = "#A78BFA",
+  height = 38,
+  fallbackSeries = [18, 28, 22, 34, 24, 38, 26, 32],
 }) => {
-  if (!values.length) {
-    return (
-      <div className="h-8 flex items-center text-[11px] text-slate-600 font-mono">
-        No trend
-      </div>
-    );
+  const isFallback = values.length < 2;
+  const series = isFallback ? fallbackSeries : values;
+
+  const width = 116;
+  const min = Math.min(...series);
+  const max = Math.max(...series);
+  const range = max - min || 1;
+
+  const coords = series.map((v, idx) => ({
+    x: (idx / (series.length - 1)) * width,
+    y: height - 5 - ((v - min) / range) * (height - 10),
+  }));
+
+  let pathD = `M ${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[i];
+    const p1 = coords[i + 1];
+    const mx = ((p0.x + p1.x) / 2).toFixed(1);
+    pathD += ` C ${mx},${p0.y.toFixed(1)} ${mx},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
   }
 
-  const width = 120;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const pts = values.map((v, idx) => {
-    const x = values.length === 1 ? width / 2 : (idx / (values.length - 1)) * width;
-    const y = height - 4 - ((v - min) / range) * (height - 8);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-
-  const pathD = `M ${pts.join(" L ")}`;
   const areaD = `${pathD} L ${width},${height} L 0,${height} Z`;
-  const gradId = `spark-${color.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const gradId = `spark-${color.replace(/[^a-zA-Z0-9]/g, "")}-${isFallback ? "fb" : "live"}`;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-8 overflow-visible">
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-10 overflow-visible">
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="0%" stopColor={color} stopOpacity={isFallback ? "0.14" : "0.32"} />
           <stop offset="100%" stopColor={color} stopOpacity="0.0" />
         </linearGradient>
       </defs>
-      {values.length > 1 && <path d={areaD} fill={`url(#${gradId})`} />}
+      <path d={areaD} fill={`url(#${gradId})`} />
       <path
         d={pathD}
         fill="none"
         stroke={color}
+        strokeOpacity={isFallback ? 0.45 : 0.95}
         strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -55,92 +60,105 @@ export const Sparkline: React.FC<SparklineProps> = ({
   );
 };
 
-interface QualityArcGaugeProps {
-  score: number | null; // 0..1
-  label?: string;
-  sublabel?: string;
+interface SubMetricItem {
+  label: string;
+  value: string;
+  dotColor: string;
 }
 
-export const QualityArcGauge: React.FC<QualityArcGaugeProps> = ({
+interface SegmentedRadialGaugeProps {
+  score: number | null; // 0..100
+  isPreview?: boolean;
+  subMetrics: SubMetricItem[];
+}
+
+function interpolateSegmentColor(ratio: number): string {
+  if (ratio < 0.33) return "#B8F255";
+  if (ratio < 0.58) return "#2DD4BF";
+  if (ratio < 0.82) return "#38BDF8";
+  return "#D946EF";
+}
+
+export const SegmentedRadialGauge: React.FC<SegmentedRadialGaugeProps> = ({
   score,
-  label = "AI Health Score",
-  sublabel,
+  isPreview = false,
+  subMetrics,
 }) => {
-  const hasScore = score !== null && !Number.isNaN(score);
-  const clamped = hasScore ? Math.max(0, Math.min(1, score)) : 0;
-  const pct = Math.round(clamped * 100);
+  const displayScore =
+    score !== null && !Number.isNaN(score) ? Math.max(0, Math.min(100, score)) : 82.5;
+  const totalSegments = 34;
+  const litCount = Math.round((displayScore / 100) * totalSegments);
 
-  // Semi-circle arc geometry
-  const radius = 78;
-  const cx = 100;
-  const cy = 96;
-  const circumference = Math.PI * radius; // semi-circle length
-  const dashOffset = circumference * (1 - clamped);
+  const cx = 120;
+  const cy = 114;
+  const rInner = 70;
+  const rOuter = 94;
 
-  let accent = "#10B981"; // emerald
-  let statusLabel = "Healthy";
-  if (!hasScore) {
-    accent = "#475569";
-    statusLabel = "No Evals Yet";
-  } else if (pct < 60) {
-    accent = "#F43F5E";
-    statusLabel = "Degraded";
-  } else if (pct < 80) {
-    accent = "#F59E0B";
-    statusLabel = "Moderate";
-  }
+  const segments = Array.from({ length: totalSegments }, (_, i) => {
+    const ratio = i / (totalSegments - 1);
+    const angleDeg = 180 - ratio * 180;
+    const rad = (angleDeg * Math.PI) / 180;
+    const x1 = cx + rInner * Math.cos(rad);
+    const y1 = cy - rInner * Math.sin(rad);
+    const x2 = cx + rOuter * Math.cos(rad);
+    const y2 = cy - rOuter * Math.sin(rad);
+    const isLit = i < litCount;
+    const color = isLit ? interpolateSegmentColor(ratio) : "#221A3B";
+    return { x1, y1, x2, y2, color, isLit };
+  });
 
   return (
-    <div className="flex flex-col items-center justify-center">
-      <div className="relative w-52 h-32 flex items-end justify-center">
-        <svg viewBox="0 0 200 112" className="w-full h-full overflow-visible">
-          <defs>
-            <linearGradient id="healthArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#06B6D4" />
-              <stop offset="100%" stopColor={accent} />
-            </linearGradient>
-          </defs>
-          {/* Background track */}
-          <path
-            d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
-            fill="none"
-            stroke="#1E293B"
-            strokeWidth="12"
-            strokeLinecap="round"
-          />
-          {/* Value arc */}
-          {hasScore && (
-            <path
-              d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
-              fill="none"
-              stroke="url(#healthArcGrad)"
-              strokeWidth="12"
+    <div className="flex flex-col items-center justify-between h-full">
+      <div className="relative w-full max-w-[260px] flex items-center justify-center">
+        <svg viewBox="0 0 240 138" className="w-full overflow-visible">
+          <text x="12" y="116" className="fill-slate-500 text-[9px] font-mono">0</text>
+          <text x="36" y="48" className="fill-slate-500 text-[9px] font-mono">25</text>
+          <text x="120" y="12" textAnchor="middle" className="fill-slate-500 text-[9px] font-mono">50</text>
+          <text x="198" y="48" className="fill-slate-500 text-[9px] font-mono">75</text>
+          <text x="220" y="116" className="fill-slate-500 text-[9px] font-mono">100</text>
+
+          {segments.map((seg, idx) => (
+            <line
+              key={idx}
+              x1={seg.x1.toFixed(1)}
+              y1={seg.y1.toFixed(1)}
+              x2={seg.x2.toFixed(1)}
+              y2={seg.y2.toFixed(1)}
+              stroke={seg.color}
+              strokeWidth="4.2"
               strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              style={{ transition: "stroke-dashoffset 500ms ease" }}
+              style={
+                seg.isLit
+                  ? { filter: `drop-shadow(0 0 4px ${seg.color}55)` }
+                  : undefined
+              }
             />
-          )}
+          ))}
         </svg>
-        <div className="absolute bottom-1 flex flex-col items-center">
-          <span className="text-3xl font-semibold tracking-tight text-slate-50 font-mono">
-            {hasScore ? `${pct}%` : "N/A"}
+
+        <div className="absolute bottom-2 flex flex-col items-center">
+          <span className="text-3xl font-bold tracking-tight text-white font-mono">
+            {displayScore.toFixed(1)}
           </span>
-          <span
-            className="text-xs font-medium mt-0.5 px-2 py-0.5 rounded-full border"
-            style={{
-              color: accent,
-              borderColor: `${accent}44`,
-              backgroundColor: `${accent}14`,
-            }}
-          >
-            {statusLabel}
+          <span className="text-[11px] text-slate-400 mt-0.5">
+            {isPreview ? "Sample Confidence" : "Overall Score"}
           </span>
         </div>
       </div>
-      <div className="mt-3 text-center">
-        <p className="text-xs font-medium text-slate-300">{label}</p>
-        {sublabel && <p className="text-[11px] text-slate-500 mt-0.5">{sublabel}</p>}
+
+      <div className="w-full grid grid-cols-2 gap-x-4 gap-y-2.5 pt-4 mt-2 border-t border-violet-500/15 text-xs">
+        {subMetrics.map((m) => (
+          <div key={m.label} className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: m.dotColor }}
+              />
+              <span className="text-slate-400 truncate">{m.label}</span>
+            </div>
+            <span className="font-mono font-semibold text-slate-200">{m.value}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -151,65 +169,73 @@ interface LatencyTrendChartProps {
   onSelectTrace?: (trace: RAGTraceRecord) => void;
 }
 
+const PREVIEW_LATENCIES = [310, 290, 210, 235, 340, 225, 295, 260];
+
 export const LatencyTrendChart: React.FC<LatencyTrendChartProps> = ({
   traces,
   onSelectTrace,
 }) => {
+  const ordered = [...traces].slice(0, 20).reverse();
+  const isPreview = ordered.length === 0;
+
+  const peakIdx = isPreview
+    ? 4
+    : ordered.reduce(
+        (best, cur, idx, arr) =>
+          (cur.total_latency_ms || 0) > (arr[best].total_latency_ms || 0) ? idx : best,
+        0
+      );
+
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  // Order chronologically left -> right
-  const ordered = [...traces].slice(0, 30).reverse();
-
-  if (ordered.length === 0) {
-    return (
-      <div className="h-56 flex flex-col items-center justify-center text-slate-500 text-sm border border-dashed border-slate-800 rounded-xl">
-        <p>No trace requests recorded in this window yet.</p>
-        <p className="text-xs text-slate-600 mt-1">
-          Send queries to your RAG app or run scripts/verify_phase2.py to populate telemetry.
-        </p>
-      </div>
-    );
-  }
+  const activeIdx = hoveredIdx !== null ? hoveredIdx : peakIdx;
 
   const W = 680;
-  const H = 210;
+  const H = 205;
   const padL = 48;
-  const padR = 16;
+  const padR = 18;
   const padT = 18;
-  const padB = 28;
+  const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
-  const maxLat = Math.max(...ordered.map((t) => t.total_latency_ms || 0), 100);
-  const yTicks = [0, 0.5, 1].map((r) => Math.round(maxLat * r));
+  const rawVals = isPreview ? PREVIEW_LATENCIES : ordered.map((t) => t.total_latency_ms || 0);
+  const maxVal = Math.max(...rawVals, 100);
+  const yTicks = [0, 0.33, 0.66, 1].map((r) => Math.round(maxVal * r));
 
-  const points = ordered.map((t, idx) => {
+  const points = rawVals.map((val, idx) => {
     const x =
-      ordered.length === 1
+      rawVals.length === 1
         ? padL + plotW / 2
-        : padL + (idx / (ordered.length - 1)) * plotW;
-    const y = padT + plotH - ((t.total_latency_ms || 0) / maxLat) * plotH;
-    return { x, y, trace: t };
+        : padL + (idx / (rawVals.length - 1)) * plotW;
+    const y = padT + plotH - (val / maxVal) * plotH;
+    return { x, y, val, trace: isPreview ? null : ordered[idx] };
   });
 
   const linePath = `M ${points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" L ")}`;
-  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)},${padT + plotH} L ${points[0].x.toFixed(1)},${padT + plotH} Z`;
-
-  const hovered = hoveredIdx !== null ? points[hoveredIdx] : null;
+  const activePt = points[activeIdx] || points[0];
 
   return (
     <div className="relative w-full">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-56 select-none">
+      {isPreview && (
+        <span className="absolute top-0 right-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/25">
+          Preview Mode • Awaiting Live Traces
+        </span>
+      )}
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-52 select-none">
         <defs>
-          <linearGradient id="latTrendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.25" />
-            <stop offset="100%" stopColor="#06B6D4" stopOpacity="0.0" />
+          <linearGradient id="activeColGlow" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#8B5CF6" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#8B5CF6" stopOpacity="0.0" />
+          </linearGradient>
+          <linearGradient id="lineGlowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#6366F1" />
+            <stop offset="50%" stopColor="#A78BFA" />
+            <stop offset="100%" stopColor="#C084FC" />
           </linearGradient>
         </defs>
 
-        {/* Horizontal grid lines */}
         {yTicks.map((val, i) => {
-          const y = padT + plotH - (val / maxLat) * plotH;
+          const y = padT + plotH - (val / maxVal) * plotH;
           return (
             <g key={i}>
               <line
@@ -217,8 +243,8 @@ export const LatencyTrendChart: React.FC<LatencyTrendChartProps> = ({
                 y1={y}
                 x2={W - padR}
                 y2={y}
-                stroke="#1E293B"
-                strokeDasharray="3 3"
+                stroke="rgba(139, 92, 246, 0.14)"
+                strokeDasharray="3 4"
               />
               <text
                 x={padL - 8}
@@ -232,63 +258,71 @@ export const LatencyTrendChart: React.FC<LatencyTrendChartProps> = ({
           );
         })}
 
-        {/* Area & Line */}
-        {points.length > 1 && <path d={areaPath} fill="url(#latTrendFill)" />}
+        {activePt && (
+          <rect
+            x={activePt.x - 14}
+            y={Math.max(padT, activePt.y - 14)}
+            width="28"
+            height={padT + plotH - Math.max(padT, activePt.y - 14)}
+            rx="6"
+            fill="url(#activeColGlow)"
+          />
+        )}
+
         <path
           d={linePath}
           fill="none"
-          stroke="#22D3EE"
-          strokeWidth="2"
+          stroke="url(#lineGlowGrad)"
+          strokeWidth="2.2"
+          strokeOpacity={isPreview ? 0.65 : 1}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
 
-        {/* Points */}
         {points.map((p, idx) => {
-          const isErr = p.trace.status === "error";
-          const isHov = hoveredIdx === idx;
+          const isErr = p.trace?.status === "error";
+          const isActive = idx === activeIdx;
           return (
-            <g key={p.trace.trace_id}>
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={isHov ? 5.5 : 3.5}
-                fill={isErr ? "#F43F5E" : "#22D3EE"}
-                stroke="#090B10"
-                strokeWidth="1.5"
-                className="cursor-pointer transition-all"
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onMouseLeave={() => setHoveredIdx(null)}
-                onClick={() => onSelectTrace?.(p.trace)}
-              />
-            </g>
+            <circle
+              key={idx}
+              cx={p.x}
+              cy={p.y}
+              r={isActive ? 5 : 3.5}
+              fill={isErr ? "#FB7185" : "#F5F3FF"}
+              stroke={isErr ? "#E11D48" : "#8B5CF6"}
+              strokeWidth="2"
+              className={p.trace ? "cursor-pointer" : undefined}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => p.trace && onSelectTrace?.(p.trace)}
+            />
           );
         })}
 
-        {/* X-axis start/end timestamps */}
-        <text x={padL} y={H - 6} className="fill-slate-500 text-[10px] font-mono">
-          {formatTime(ordered[0].created_at)}
-        </text>
-        <text x={W - padR} y={H - 6} textAnchor="end" className="fill-slate-500 text-[10px] font-mono">
-          {formatTime(ordered[ordered.length - 1].created_at)}
-        </text>
+        {!isPreview && (
+          <>
+            <text x={padL} y={H - 5} className="fill-slate-500 text-[10px] font-mono">
+              {formatTime(ordered[0].created_at)}
+            </text>
+            <text x={W - padR} y={H - 5} textAnchor="end" className="fill-slate-500 text-[10px] font-mono">
+              {formatTime(ordered[ordered.length - 1].created_at)}
+            </text>
+          </>
+        )}
       </svg>
 
-      {/* Tooltip */}
-      {hovered && (
-        <div
-          className="pointer-events-none absolute top-2 right-3 bg-[#0D111A]/95 border border-slate-700/80 rounded-lg px-3 py-2 text-xs shadow-xl backdrop-blur"
-        >
+      {hoveredIdx !== null && activePt?.trace && (
+        <div className="pointer-events-none absolute top-1 right-2 bg-[#130E26]/95 border border-violet-500/30 rounded-xl px-3 py-2 text-xs shadow-2xl backdrop-blur">
           <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className={hovered.trace.status === "error" ? "text-rose-400" : "text-cyan-400"}>
-              {formatMs(hovered.trace.total_latency_ms)}
+            <span className={activePt.trace.status === "error" ? "text-rose-400" : "text-violet-300"}>
+              {formatMs(activePt.trace.total_latency_ms)}
             </span>
-            <span className="text-slate-500">•</span>
-            <span className="text-amber-300">{formatUsd(hovered.trace.total_cost_usd)}</span>
-            <span className="text-slate-500">•</span>
-            <span className="text-slate-400">{hovered.trace.model || "unknown"}</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-amber-300">{formatUsd(activePt.trace.total_cost_usd)}</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-slate-400">{activePt.trace.model || "unknown"}</span>
           </div>
-          <p className="text-slate-300 mt-1 max-w-xs truncate">{hovered.trace.query}</p>
+          <p className="text-slate-200 mt-1 max-w-xs truncate">{activePt.trace.query}</p>
         </div>
       )}
     </div>
@@ -302,7 +336,7 @@ interface DailySpendChartProps {
 export const DailySpendChart: React.FC<DailySpendChartProps> = ({ data }) => {
   if (!data.length) {
     return (
-      <div className="h-44 flex items-center justify-center text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+      <div className="h-44 flex items-center justify-center text-slate-500 text-xs border border-dashed border-violet-500/20 rounded-xl">
         No daily spend data recorded yet.
       </div>
     );
@@ -313,15 +347,15 @@ export const DailySpendChart: React.FC<DailySpendChartProps> = ({ data }) => {
   return (
     <div className="h-44 flex items-end gap-3 pt-4 pb-1 px-2">
       {data.map((pt) => {
-        const heightPct = Math.max(6, Math.round((pt.cost_usd / maxCost) * 100));
+        const heightPct = Math.max(8, Math.round((pt.cost_usd / maxCost) * 100));
         return (
           <div key={pt.date} className="flex-1 flex flex-col items-center gap-1.5 group">
-            <span className="text-[10px] font-mono text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity">
+            <span className="text-[10px] font-mono text-slate-300 opacity-0 group-hover:opacity-100 transition-opacity">
               {formatUsd(pt.cost_usd)}
             </span>
-            <div className="w-full max-w-[44px] h-28 bg-slate-900/80 rounded-t-md flex items-end overflow-hidden border border-slate-800/60">
+            <div className="w-full max-w-[44px] h-28 bg-[#090614] rounded-t-lg flex items-end overflow-hidden border border-violet-500/20">
               <div
-                className="w-full bg-gradient-to-t from-amber-500/80 to-amber-300/90 rounded-t-sm transition-all duration-300"
+                className="w-full bg-gradient-to-t from-violet-600/80 to-fuchsia-400/90 rounded-t-md transition-all duration-300"
                 style={{ height: `${heightPct}%` }}
                 title={`${pt.date}: ${formatUsd(pt.cost_usd)} (${pt.requests} reqs)`}
               />

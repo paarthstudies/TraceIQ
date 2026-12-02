@@ -55,7 +55,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
         ].map((card) => (
           <div
             key={card.label}
-            className="bg-[#111520] border border-slate-800/80 rounded-2xl p-4"
+            className="tiq-card rounded-2xl p-4"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{card.label}</span>
@@ -71,7 +71,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
       {/* Component Latencies & Daily Spend Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Component Breakdown */}
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <div className="flex items-center gap-2 mb-4">
             <Layers className="w-4 h-4 text-cyan-400" />
             <h2 className="text-sm font-semibold text-slate-100">
@@ -109,7 +109,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
         </div>
 
         {/* Daily Spend & Budget */}
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5 flex flex-col justify-between">
+        <div className="tiq-card rounded-2xl p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
@@ -139,7 +139,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
 
       {/* Cost by Model & Cost by Session */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <div className="flex items-center gap-2 mb-4">
             <Cpu className="w-4 h-4 text-violet-400" />
             <h2 className="text-sm font-semibold text-slate-100">Cost by Model</h2>
@@ -180,7 +180,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
           )}
         </div>
 
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <h2 className="text-sm font-semibold text-slate-100 mb-4">Cost by Session</h2>
           {sessions.length === 0 ? (
             <p className="text-xs text-slate-500 py-8 text-center">No session-scoped traces yet.</p>
@@ -217,7 +217,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
 
       {/* Top Slowest & Most Expensive Requests */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <h2 className="text-sm font-semibold text-slate-100 mb-4">Top Slowest Requests</h2>
           {!latency?.top_slowest?.length ? (
             <p className="text-xs text-slate-500 py-6 text-center">No requests recorded.</p>
@@ -243,7 +243,7 @@ export const PerformanceCostView: React.FC<PerformanceCostViewProps> = ({
           )}
         </div>
 
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <h2 className="text-sm font-semibold text-slate-100 mb-4">Most Expensive Requests</h2>
           {!cost?.most_expensive_requests?.length ? (
             <p className="text-xs text-slate-500 py-6 text-center">No requests recorded.</p>

@@ -70,7 +70,7 @@ export const QualityRegressionView: React.FC<QualityRegressionViewProps> = ({
           ].map((m) => (
             <div
               key={m.label}
-              className="bg-[#111520] border border-slate-800/80 rounded-2xl p-4"
+              className="tiq-card rounded-2xl p-4"
             >
               <span className="text-[11px] text-slate-400">{m.label}</span>
               <p className={`text-xl font-semibold font-mono mt-1.5 ${m.color}`}>
@@ -83,7 +83,7 @@ export const QualityRegressionView: React.FC<QualityRegressionViewProps> = ({
 
       {/* Deterministic Check Breakdown & Lowest Faithfulness Traces */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <h3 className="text-sm font-semibold text-slate-100 mb-4">
             Deterministic Rule Pass Rates
           </h3>
@@ -118,7 +118,7 @@ export const QualityRegressionView: React.FC<QualityRegressionViewProps> = ({
           )}
         </div>
 
-        <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+        <div className="tiq-card rounded-2xl p-5">
           <div className="flex items-center gap-2 mb-4">
             <ShieldAlert className="w-4 h-4 text-rose-400" />
             <h3 className="text-sm font-semibold text-slate-100">
@@ -162,7 +162,7 @@ export const QualityRegressionView: React.FC<QualityRegressionViewProps> = ({
       </div>
 
       {/* Regression Runs & Root-Cause Diagnostics */}
-      <div className="bg-[#111520] border border-slate-800/80 rounded-2xl p-5">
+      <div className="tiq-card rounded-2xl p-5">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
             <GitCompare className="w-4 h-4 text-cyan-400" />
@@ -269,7 +269,7 @@ export const QualityRegressionView: React.FC<QualityRegressionViewProps> = ({
                       return (
                         <div
                           key={cell.label}
-                          className="bg-[#111520] border border-slate-800/80 rounded-lg p-2.5"
+                          className="tiq-card rounded-lg p-2.5"
                         >
                           <span className="text-[10px] text-slate-500">{cell.label}</span>
                           <div className="text-slate-100 font-semibold mt-0.5">{cell.c}</div>

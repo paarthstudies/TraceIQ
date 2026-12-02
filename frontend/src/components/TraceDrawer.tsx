@@ -76,9 +76,9 @@ export const TraceDrawer: React.FC<TraceDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-2xl bg-[#0D111A] border-l border-slate-800 h-full overflow-y-auto shadow-2xl flex flex-col">
+      <div className="w-full max-w-2xl bg-[#0B0816] border-l border-violet-500/20 h-full overflow-y-auto shadow-2xl flex flex-col">
         {/* Header */}
-        <div className="sticky top-0 z-10 bg-[#0D111A]/95 backdrop-blur border-b border-slate-800 px-6 py-4 flex items-start justify-between gap-4">
+        <div className="sticky top-0 z-10 bg-[#0B0816]/95 backdrop-blur border-b border-violet-500/15 px-6 py-4 flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
               <span

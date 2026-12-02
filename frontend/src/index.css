@@ -4,23 +4,44 @@
 
 @layer base {
   body {
-    background-color: #090B10;
-    color: #F1F5F9;
+    background-color: #07050E;
+    color: #F4F2FF;
   }
 
-  /* Custom subtle dark scrollbars */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #090B10;
+    background: #07050E;
   }
   ::-webkit-scrollbar-thumb {
-    background: #1E293B;
+    background: #231B3D;
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #334155;
+    background: #3B2E66;
   }
+}
+
+.tiq-card {
+  background: linear-gradient(160deg, rgba(22, 17, 42, 0.88) 0%, rgba(12, 9, 24, 0.94) 100%);
+  border: 1px solid rgba(139, 92, 246, 0.18);
+  box-shadow: 0 8px 32px rgba(4, 2, 12, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.tiq-card-hover:hover {
+  border-color: rgba(167, 139, 250, 0.36);
+  background: linear-gradient(160deg, rgba(28, 22, 54, 0.92) 0%, rgba(15, 11, 30, 0.96) 100%);
+}
+
+.tiq-pill-active {
+  background: linear-gradient(90deg, #6D28D9 0%, #8B5CF6 60%, #7C3AED 100%);
+  box-shadow: 0 4px 20px rgba(124, 58, 237, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.tiq-orb {
+  background: radial-gradient(circle at 50% 25%, rgba(139, 92, 246, 0.42) 0%, rgba(76, 29, 149, 0.22) 55%, rgba(15, 11, 30, 0.95) 100%);
+  border: 1px solid rgba(167, 139, 250, 0.25);
+  box-shadow: 0 0 36px rgba(124, 58, 237, 0.22), inset 0 1px 12px rgba(196, 181, 253, 0.16);
 }
