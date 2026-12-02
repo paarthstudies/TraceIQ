@@ -43,3 +43,33 @@ backend/faiss_store/
 
 PDF qna Assistant/
 /PDF qna Assistant/
+
+# ==========================================
+# TraceIQ Telemetry Data & Local Stores
+# ==========================================
+traceiq_data/
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+**/uploads/
+faiss_store/
+**/faiss_store/
+
+# ==========================================
+# Frontend (React / Vite / Node)
+# ==========================================
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+.vite/
+*.local
+
+# ==========================================
+# IDEs & OS Artifacts
+# ==========================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

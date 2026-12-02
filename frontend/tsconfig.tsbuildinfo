@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/api/traceiq.ts","./src/components/charts.tsx","./src/components/tracedrawer.tsx","./src/views/overviewview.tsx","./src/views/performancecostview.tsx","./src/views/qualityregressionview.tsx","./src/views/tracesview.tsx"],"version":"5.9.3"}
